@@ -3,12 +3,16 @@ import { Columns3, Maximize2 } from "lucide-react";
 import {
   AGENT_META,
   ALL_AGENTS,
+  type AgentHealth,
   type AgentId,
+  type AgentModelCatalog,
   type MessageRecord,
+  type ModelCatalogs,
   type ReviewFocus,
   type Room,
 } from "../types";
 import { MessageCard } from "./MessageCard";
+import { ModelChip, type ModelChoice } from "./ModelPicker";
 import { AgentDot, IconButton, LiveDot, cx, useStickToBottom } from "./ui";
 
 function messageVisibleForAgent(msg: MessageRecord, aid: AgentId): boolean {
@@ -27,6 +31,12 @@ interface AgentColumnProps {
   onFocus: () => void;
   onShowAll: () => void;
   onCrossReview: (messageId: string, reviewers: AgentId[], focus: ReviewFocus) => void;
+  modelChoice: ModelChoice;
+  health: AgentHealth | undefined;
+  catalog: AgentModelCatalog | undefined;
+  refreshingModels: boolean;
+  onRefreshModels: () => void;
+  onModelChange: (choice: ModelChoice) => void;
 }
 
 const AgentColumn: React.FC<AgentColumnProps> = ({
@@ -37,6 +47,12 @@ const AgentColumn: React.FC<AgentColumnProps> = ({
   onFocus,
   onShowAll,
   onCrossReview,
+  modelChoice,
+  health,
+  catalog,
+  refreshingModels,
+  onRefreshModels,
+  onModelChange,
 }) => {
   const meta = AGENT_META[agentId];
   const colMessages = messages.filter((m) => messageVisibleForAgent(m, agentId));
@@ -47,14 +63,24 @@ const AgentColumn: React.FC<AgentColumnProps> = ({
   return (
     <section aria-label={meta.name} className="flex min-h-0 min-w-0 flex-col">
       <div className={cx("shrink-0 border-b border-line", focused ? "px-6" : "px-4")}>
-        <div className={cx("flex h-10 items-center justify-between gap-3", measure)}>
-          <div className="flex min-w-0 items-center gap-2">
+        {/* `relative` anchors the model popover, so it stays inside this column */}
+        <div className={cx("relative flex h-10 items-center justify-between gap-3", measure)}>
+          <div className="flex shrink-0 items-center gap-2">
             <AgentDot agentId={agentId} />
-            <span className="truncate text-ui font-semibold text-ink">{meta.name}</span>
+            <span className="text-ui font-semibold text-ink">{meta.name}</span>
             {streaming && <LiveDot />}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="text-xs text-faint">{room.agent_sessions[agentId] ? "已续接会话" : "新会话"}</span>
+          <div className="flex min-w-0 items-center gap-0.5">
+            <ModelChip
+              agentId={agentId}
+              choice={modelChoice}
+              health={health}
+              catalog={catalog}
+              refreshing={refreshingModels}
+              onRefresh={onRefreshModels}
+              onChange={onModelChange}
+              note={`${room.agent_sessions[agentId] ? "已续接会话" : "新会话"} · 对所有会话生效，从下一条消息开始`}
+            />
             {focused ? (
               <IconButton size="xs" label="并排显示全部 Agent" onClick={onShowAll}>
                 <Columns3 className="h-3.5 w-3.5" />
@@ -102,6 +128,14 @@ interface ChatViewProps {
   onFocusAgent: (agentId: AgentId) => void;
   onShowAll: () => void;
   onCrossReview: (messageId: string, reviewers: AgentId[], focus: ReviewFocus) => void;
+  /** Astudio's own per-agent overrides; null leaves the choice to the CLI. */
+  agentModels: Record<AgentId, string | null>;
+  agentEfforts: Record<AgentId, string | null>;
+  agentHealth: AgentHealth[];
+  modelCatalogs: ModelCatalogs | null;
+  refreshingModels: boolean;
+  onRefreshModels: () => void;
+  onModelChange: (agentId: AgentId, choice: ModelChoice) => void;
 }
 
 /**
@@ -115,6 +149,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onFocusAgent,
   onShowAll,
   onCrossReview,
+  agentModels,
+  agentEfforts,
+  agentHealth,
+  modelCatalogs,
+  refreshingModels,
+  onRefreshModels,
+  onModelChange,
 }) => {
   if (messages.length === 0) {
     return (
@@ -144,6 +185,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onFocus={() => onFocusAgent(aid)}
           onShowAll={onShowAll}
           onCrossReview={onCrossReview}
+          modelChoice={{ model: agentModels[aid] ?? null, effort: agentEfforts[aid] ?? null }}
+          health={agentHealth.find((a) => a.agent_id === aid)}
+          catalog={modelCatalogs?.[aid]}
+          refreshingModels={refreshingModels}
+          onRefreshModels={onRefreshModels}
+          onModelChange={(choice) => onModelChange(aid, choice)}
         />
       ))}
     </div>

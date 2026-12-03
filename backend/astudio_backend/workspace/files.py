@@ -87,7 +87,12 @@ def authorize_path(file_path: str, allowed_roots: list[str], *, must_exist: bool
 
 
 def list_directory(root_dir: str, relative_subpath: str = "") -> list[FileEntry]:
-    """List files inside a workspace/SeaDrive directory safely without escaping root."""
+    """List files inside a workspace/SeaDrive directory safely without escaping root.
+
+    Raises PermissionError when the OS refuses the listing (e.g. macOS has not granted
+    access to a cloud-storage provider). Callers must report that rather than show an
+    empty folder, which would look identical to a library with nothing in it.
+    """
     root = Path(root_dir).expanduser().resolve()
     if not root.exists():
         return []
@@ -96,10 +101,7 @@ def list_directory(root_dir: str, relative_subpath: str = "") -> list[FileEntry]
         return []
 
     entries: list[FileEntry] = []
-    try:
-        items = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-    except PermissionError:
-        return []
+    items = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
 
     for item in items:
         if item.name.startswith(".") or item.name in ("__pycache__", "node_modules", ".git"):

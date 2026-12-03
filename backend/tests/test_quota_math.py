@@ -107,3 +107,31 @@ def test_claude_rate_limit_normalization_and_scaling() -> None:
     )
     assert state2["five_hour"]["used_percentage"] == 83.4
     assert state2["seven_day"]["used_percentage"] == 12.6
+
+
+def test_claude_unified_windows_carry_the_percentage() -> None:
+    # Claude Code 2.1.3xx: the flat fields name one window and give no utilization; the
+    # real numbers for every window sit under `unifiedWindows` as 0..1 fractions.
+    event = {
+        "status": "allowed",
+        "resetsAt": 1796319000,
+        "rateLimitType": "five_hour",
+        "isUsingOverage": False,
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.23, "resetsAt": 1796319000, "status": "allowed"},
+            "seven_day": {"utilization": 0.11, "resetsAt": 1796612400, "status": "allowed"},
+            "seven_day_overage_included": {"utilization": 0.17, "resetsAt": 1796612400, "status": "allowed"},
+        },
+    }
+    state = normalize_claude_rate_limit_event({}, event)
+    assert state["five_hour"]["used_percentage"] == 23.0
+    assert state["seven_day"]["used_percentage"] == 11.0
+    assert state["seven_day"]["resets_at"] == "2026-12-07T03:00:00Z"
+    assert "seven_day_overage_included" not in state
+
+    # A later flat event without utilization keeps the known figure for the same cycle...
+    bare = {"status": "allowed", "resetsAt": 1796319000, "rateLimitType": "five_hour"}
+    assert normalize_claude_rate_limit_event(state, bare)["five_hour"]["used_percentage"] == 23.0
+    # ...but not once the window has rolled over to a new reset time.
+    rolled = {"status": "allowed", "resetsAt": 1796337000, "rateLimitType": "five_hour"}
+    assert normalize_claude_rate_limit_event(state, rolled)["five_hour"]["used_percentage"] is None

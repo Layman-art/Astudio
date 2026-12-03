@@ -4,6 +4,7 @@ import type {
   AstudioConfig,
   FileEntry,
   MessageRecord,
+  ModelCatalogs,
   PermissionMode,
   QuotaSnapshot,
   ReviewFocus,
@@ -166,7 +167,7 @@ export const api = {
     }),
 
   listSharedFiles: (subpath = "") =>
-    request<{ root: string | null; exists: boolean; entries: FileEntry[] }>(
+    request<{ root: string | null; exists: boolean; entries: FileEntry[]; error?: string | null }>(
       `/api/files/shared?subpath=${encodeURIComponent(subpath)}`
     ),
   initSharedFolders: () =>
@@ -212,6 +213,9 @@ export const api = {
     }>(
       `/api/files/preview?path=${encodeURIComponent(path)}${roomId ? `&room_id=${roomId}` : ""}`
     ),
+
+  getAgentModels: (refresh = false) =>
+    request<{ agents: ModelCatalogs }>(`/api/agents/models${refresh ? "?refresh=true" : ""}`),
 
   getTelemetry: (refresh = false) =>
     request<QuotaSnapshot>(`/api/telemetry${refresh ? "?refresh=true" : ""}`),

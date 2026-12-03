@@ -419,6 +419,24 @@ class CodexAdapter(BaseAgentAdapter):
         except Exception:
             return None
 
+    async def list_models(self) -> list[dict[str, Any]] | None:
+        """The account's model catalogue from the app-server. Metadata only: no turn runs."""
+        try:
+            await self.ensure_connected()
+            items: list[dict[str, Any]] = []
+            cursor: str | None = None
+            for _ in range(10):
+                result = await self._rpc("model/list", {"cursor": cursor} if cursor else {}, timeout=12.0)
+                if not isinstance(result, dict):
+                    break
+                items.extend(m for m in result.get("data") or [] if isinstance(m, dict))
+                cursor = result.get("nextCursor")
+                if not cursor:
+                    break
+            return items
+        except Exception:
+            return None
+
     async def cancel(self, room_id: str) -> None:
         thread_id = self._thread_by_room.get(room_id)
         if not thread_id:

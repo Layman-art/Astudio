@@ -157,3 +157,33 @@ def test_shared_library_crud_and_room_delete(tmp_path: Path) -> None:
         # 4. Delete newly created room cleanly
         assert client.delete(f"/api/rooms/{new_room['id']}", headers=headers).json()["deleted"] is True
         assert client.get(f"/api/rooms/{new_room['id']}/messages", headers=headers).status_code == 404
+
+
+def test_unreadable_shared_library_is_reported_not_shown_as_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = "perm-test-token"
+    shared = tmp_path / "CloudStorage" / "AI资料共享库"
+    shared.mkdir(parents=True)
+    (shared / "paper.pdf").write_bytes(b"%PDF-1.4")
+    app = create_app(data_dir=tmp_path / "data", api_token=token, backend_port=18996)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        assert client.patch("/api/settings", headers=headers, json={"shared_library_path": str(shared)}).status_code == 200
+
+        listed = client.get("/api/files/shared", headers=headers).json()
+        assert listed["error"] is None
+        assert [e["name"] for e in listed["entries"]] == ["paper.pdf"]
+
+        # macOS answers EPERM when the app has no grant for a cloud-storage provider
+        real_iterdir = Path.iterdir
+
+        def deny(self: Path):
+            if self == shared.resolve():
+                raise PermissionError(1, "Operation not permitted", str(self))
+            return real_iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", deny)
+        blocked = client.get("/api/files/shared", headers=headers).json()
+        assert blocked["exists"] is True
+        assert blocked["entries"] == []
+        assert blocked["error"] == "permission_denied"

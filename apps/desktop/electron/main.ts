@@ -275,6 +275,9 @@ function createWindow(): void {
     title: "Astudio",
     backgroundColor: "#faf9f5",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    // Pin the traffic lights so they share the sidebar's 20px inset and sit on the centre
+    // line of the 48px header row, instead of wherever the OS default happens to put them.
+    ...(process.platform === "darwin" ? { trafficLightPosition: { x: 20, y: 17 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,

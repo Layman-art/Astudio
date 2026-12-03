@@ -119,7 +119,9 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = React.memo(
       if (streaming) {
         return [katexPlugin];
       }
-      return [katexPlugin, [rehypeHighlight, { detect: true, ignoreMissing: true }] as const];
+      // No language guessing: an unlabelled fence is often plain output (an error message,
+      // a log line), and a guess both mis-colours it and labels it as e.g. "RUST".
+      return [katexPlugin, [rehypeHighlight, { detect: false, ignoreMissing: true }] as const];
     }, [streaming, normalized]);
 
     // Attach click-to-copy LaTeX source on KaTeX display formula blocks
@@ -167,8 +169,11 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = React.memo(
             code({ className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || "");
               const lang = match?.[1] || "";
-              const codeStr = extractTextFromChildren(children).replace(/\n$/, "");
-              const isBlock = Boolean(match) || codeStr.includes("\n");
+              const rawStr = extractTextFromChildren(children);
+              const codeStr = rawStr.replace(/\n$/, "");
+              // A fenced block always arrives with a trailing newline and inline code never
+              // does, so test the raw text: a one-line fence with no language is still a block.
+              const isBlock = Boolean(match) || rawStr.includes("\n");
 
               if (lang === "mermaid" && !streaming) {
                 return <MermaidBlock chart={codeStr} />;
@@ -188,7 +193,7 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = React.memo(
               return (
                 <div className="my-3 overflow-hidden rounded-xl bg-surface">
                   <div className="flex h-8 items-center justify-between pr-1.5 pl-3.5 text-micro text-subtle">
-                    <span className="font-mono tracking-wide uppercase">{lang || "code"}</span>
+                    <span className="font-mono tracking-wide uppercase">{lang || "text"}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -212,7 +217,12 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = React.memo(
                       )}
                     </button>
                   </div>
-                  <pre className="overflow-x-auto px-3.5 pt-0.5 pb-3.5 text-[12.5px] leading-[1.65]">
+                  {/* Real code scrolls sideways; plain text wraps so a long message is readable */}
+                  <pre
+                    className={`px-3.5 pt-0.5 pb-3.5 text-[12.5px] leading-[1.65] ${
+                      lang ? "overflow-x-auto" : "break-words whitespace-pre-wrap"
+                    }`}
+                  >
                     <code className={className} {...props}>
                       {children}
                     </code>

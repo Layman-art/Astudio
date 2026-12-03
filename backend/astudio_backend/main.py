@@ -45,6 +45,7 @@ from .models import (
 )
 from .policy.engine import PolicyEngine
 from .storage.db import Database
+from .telemetry.model_catalog import ModelCatalog
 from .telemetry.quota import QuotaCollector
 from .workspace.files import (
     IMAGE_EXTS,
@@ -189,6 +190,7 @@ def create_app(
         db=db,
         codex_adapter=agent_manager.codex,
     )
+    model_catalog = ModelCatalog(config_store, agent_manager.codex)
 
     bg_tasks: list[asyncio.Task[None]] = []
 
@@ -528,12 +530,18 @@ def create_app(
     async def list_shared_files(subpath: str = Query(default="")) -> dict[str, Any]:
         root = config_store.config.shared_library_path
         if not root or not Path(root).exists():
-            return {"root": root, "exists": False, "entries": []}
-        entries = await asyncio.to_thread(list_directory, root, subpath)
+            return {"root": root, "exists": False, "entries": [], "error": None}
+        try:
+            entries = await asyncio.to_thread(list_directory, root, subpath)
+        except PermissionError:
+            # The folder is there but the OS will not let us read it. Say so: an empty
+            # list here would be indistinguishable from a library with no files.
+            return {"root": root, "exists": True, "entries": [], "error": "permission_denied"}
         return {
             "root": root,
             "exists": True,
             "entries": [e.model_dump() for e in entries],
+            "error": None,
         }
 
     @app.post("/api/files/shared/init-folders", dependencies=[Depends(require_api_auth)])
@@ -650,6 +658,12 @@ def create_app(
     # ------------------------------------------------------------------
     # Telemetry & Quota
     # ------------------------------------------------------------------
+    @app.get("/api/agents/models", dependencies=[Depends(require_api_auth)])
+    async def get_agent_models(refresh: bool = Query(default=False)) -> dict[str, Any]:
+        """Models and reasoning efforts each CLI offers, for the model picker."""
+        catalogs = await model_catalog.get(refresh=refresh)
+        return {"agents": {aid: cat.model_dump() for aid, cat in catalogs.items()}}
+
     @app.get("/api/telemetry", dependencies=[Depends(require_api_auth)])
     async def get_telemetry(refresh: bool = Query(default=False)) -> dict[str, Any]:
         if refresh or quota_collector.last_snapshot is None:

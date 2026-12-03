@@ -24,6 +24,7 @@ from ..adapters.codex_adapter import CodexAdapter
 from ..config import AgentId, ConfigStore
 from ..models import AgentHealth, QuotaBar, QuotaSnapshot
 from ..storage.db import Database
+from .cli_defaults import detect_cli_default
 from .hardware import HardwareMonitor
 from .pricing import estimate_cost_usd
 
@@ -127,7 +128,26 @@ def normalize_claude_rate_limit_event(existing: dict[str, Any], incoming: dict[s
     # Case 2: Flat SDKRateLimitEvent (`rateLimitType`: "five_hour" | "seven_day", `utilization`, `resetsAt`)
     rl_type = str(incoming.get("rateLimitType") or incoming.get("rate_limit_type") or "").lower()
     if rl_type in ("five_hour", "seven_day"):
-        merged[rl_type] = _canonicalize_claude_bucket(incoming)
+        bucket = _canonicalize_claude_bucket(incoming)
+        # The flat event often carries no utilization at all. Within the same cycle that
+        # must not wipe a percentage we already know.
+        prev = merged.get(rl_type)
+        if (
+            bucket["used_percentage"] is None
+            and isinstance(prev, dict)
+            and prev.get("resets_at") == bucket["resets_at"]
+        ):
+            bucket["used_percentage"] = prev.get("used_percentage")
+        merged[rl_type] = bucket
+
+    # Case 3: Claude Code 2.1.3xx reports every window at once under `unifiedWindows`,
+    # each as {utilization: 0..1, resetsAt, status}. This is the only place the percentage
+    # appears while the account is under its warning threshold, so it wins over case 2.
+    windows = incoming.get("unifiedWindows") or incoming.get("unified_windows")
+    if isinstance(windows, dict):
+        for key in ("five_hour", "seven_day"):
+            if isinstance(windows.get(key), dict):
+                merged[key] = _canonicalize_claude_bucket(windows[key])
 
     merged["_updated_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return merged
@@ -559,7 +579,7 @@ class QuotaCollector:
                 QuotaBar(
                     id="claude:seven_day",
                     agent_id="claude",
-                    label="Claude Code · 每周 (待同步比例)",
+                    label="Claude Code · 每周",
                     window="weekly",
                     used_percent=None,
                     remaining_percent=None,
@@ -591,6 +611,12 @@ class QuotaCollector:
             agents: list[AgentHealth] = [
                 r for r in results[3:6] if isinstance(r, AgentHealth)
             ]
+            for health in agents:
+                if health.available:
+                    default = await asyncio.to_thread(detect_cli_default, health.agent_id)
+                    health.default_model = default.model
+                    health.default_effort = default.effort
+                    health.default_source = default.source
 
             hw = self.hardware.latest if include_hardware else None
             if include_hardware and hw is None:

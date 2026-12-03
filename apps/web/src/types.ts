@@ -153,7 +153,31 @@ export interface AgentHealth {
   version: string | null;
   status: "ready" | "not_installed" | "auth_needed" | "error";
   detail: string;
+  /** What the CLI itself falls back to when no model / effort is set here; null = unknown. */
+  default_model?: string | null;
+  default_effort?: string | null;
+  default_source?: string | null;
 }
+
+/** One model a CLI offers, as the CLI itself reports it. */
+export interface ModelOption {
+  id: string;
+  label: string;
+  /** Efforts this model accepts; null = use the agent-wide list. */
+  efforts: string[] | null;
+  default_effort: string | null;
+  is_default: boolean;
+}
+
+export interface AgentModelCatalog {
+  agent_id: AgentId;
+  models: ModelOption[];
+  efforts: string[];
+  source: string;
+  error: string | null;
+}
+
+export type ModelCatalogs = Record<AgentId, AgentModelCatalog>;
 
 export interface HardwareSnapshot {
   cpu_percent: number;

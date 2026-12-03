@@ -113,7 +113,7 @@ function QuotaRow({ bar }: { bar: QuotaBar }) {
       title={[
         bar.label,
         pctUnknown
-          ? "官方剩余比例暂未同步（待完成一轮对话或刷新）"
+          ? "还没有拿到官方剩余比例：给这个 Agent 发一条消息后会自动同步"
           : `剩余可用 ${bar.remaining_percent}%（已使用 ${bar.used_percent}%）`,
         bar.reset_countdown ? bar.reset_countdown : null,
         remTimePct !== null
@@ -155,7 +155,7 @@ function QuotaRow({ bar }: { bar: QuotaBar }) {
       <div className="flex w-44 shrink-0 items-baseline justify-end gap-2 tabular-nums">
         {spentPart && <span className="truncate text-xs text-subtle">{spentPart}</span>}
         <span className="w-12 text-right font-medium text-ink">
-          {pctUnknown ? "未知" : `${Math.round(remVal)}%`}
+          {pctUnknown ? "待同步" : `${Math.round(remVal)}%`}
         </span>
       </div>
     </div>

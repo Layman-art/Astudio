@@ -144,6 +144,30 @@ class AgentHealth(BaseModel):
     version: str | None = None
     status: Literal["ready", "not_installed", "auth_needed", "error"] = "not_installed"
     detail: str = ""
+    # What the CLI falls back to when Astudio passes no --model / --effort (None = unknown)
+    default_model: str | None = None
+    default_effort: str | None = None
+    default_source: str | None = None
+
+
+class ModelOption(BaseModel):
+    """One model a CLI offers, as it reports it."""
+
+    id: str
+    label: str
+    # Reasoning efforts this particular model accepts; None = use the agent-wide list
+    efforts: list[str] | None = None
+    default_effort: str | None = None
+    is_default: bool = False
+
+
+class AgentModelCatalog(BaseModel):
+    agent_id: AgentId
+    models: list[ModelOption] = Field(default_factory=list)
+    efforts: list[str] = Field(default_factory=list)
+    source: str = ""
+    # Why the list is empty or partial; the picker still allows typing a model name
+    error: str | None = None
 
 
 class HardwareSnapshot(BaseModel):

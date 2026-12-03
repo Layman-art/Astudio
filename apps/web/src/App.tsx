@@ -6,6 +6,7 @@ import { ApprovalModal } from "./components/ApprovalModal";
 import { AuditLog } from "./components/AuditLog";
 import { ChatView } from "./components/ChatView";
 import { Composer } from "./components/Composer";
+import type { ModelChoice } from "./components/ModelPicker";
 import { SeminarView } from "./components/SeminarView";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
@@ -17,6 +18,7 @@ import {
   type AstudioConfig,
   type FileEntry,
   type MessageRecord,
+  type ModelCatalogs,
   type PermissionMode,
   type QuotaSnapshot,
   type ReviewFocus,
@@ -48,6 +50,9 @@ export function App() {
   // SeaDrive shared files
   const [sharedRoot, setSharedRoot] = useState<string | null>(null);
   const [sharedExists, setSharedExists] = useState(false);
+  const [sharedError, setSharedError] = useState<string | null>(null);
+  const [modelCatalogs, setModelCatalogs] = useState<ModelCatalogs | null>(null);
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [sharedSubpath, setSharedSubpath] = useState("");
   const [fileEntries, setFileEntries] = useState<FileEntry[]>([]);
   const [previewData, setPreviewData] = useState<{
@@ -148,12 +153,23 @@ export function App() {
       const res = await api.listSharedFiles(subpath);
       setSharedRoot(res.root);
       setSharedExists(res.exists);
+      setSharedError(res.error ?? null);
       setSharedSubpath(subpath);
       setFileEntries(res.entries);
     } catch {
       setSharedExists(false);
     }
   }, []);
+
+  // The library is a real folder that also changes from Finder / the cloud client, so
+  // re-read it whenever the window comes back into focus.
+  const sharedSubpathRef = useRef(sharedSubpath);
+  sharedSubpathRef.current = sharedSubpath;
+  useEffect(() => {
+    const onFocus = () => void loadSharedFiles(sharedSubpathRef.current);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadSharedFiles]);
 
   const refreshTelemetry = useCallback(async (force = false) => {
     setRefreshingQuota(true);
@@ -164,6 +180,18 @@ export function App() {
       // keep last snapshot
     } finally {
       setRefreshingQuota(false);
+    }
+  }, []);
+
+  const loadModelCatalogs = useCallback(async (force = false) => {
+    setRefreshingModels(true);
+    try {
+      const res = await api.getAgentModels(force);
+      setModelCatalogs(res.agents);
+    } catch {
+      // keep the last list; the picker still accepts a typed model name
+    } finally {
+      setRefreshingModels(false);
     }
   }, []);
 
@@ -203,6 +231,7 @@ export function App() {
         }
         await loadSharedFiles("");
         refreshTelemetry(false);
+        void loadModelCatalogs(false);
         setReady(true);
 
         cleanupWs = connectEventSocket(
@@ -326,7 +355,7 @@ export function App() {
       cancelled = true;
       cleanupWs?.();
     };
-  }, [fetchRoomMessages, flushDeltas, loadSharedFiles, queueDelta, refreshTelemetry, syncApprovals]);
+  }, [fetchRoomMessages, flushDeltas, loadModelCatalogs, loadSharedFiles, queueDelta, refreshTelemetry, syncApprovals]);
 
   const handleSelectRoom = async (roomId: string) => {
     setActiveRoomId(roomId);
@@ -411,6 +440,23 @@ export function App() {
       setSendError(`发送失败：${err}`);
     } finally {
       setSending(false);
+    }
+  };
+
+  // Model and effort are per agent, shared by every room, and take effect on the next message.
+  const handleModelChange = async (aid: AgentId, choice: ModelChoice) => {
+    if (!config) return;
+    const patch = {
+      agent_models: { ...config.agent_models, [aid]: choice.model },
+      agent_effort: { ...config.agent_effort, [aid]: choice.effort },
+    };
+    setConfig({ ...config, ...patch });
+    try {
+      const res = await api.patchSettings(patch);
+      setConfig(res.config);
+    } catch (err) {
+      setConfig(config);
+      setSendError(`切换模型失败：${err}`);
     }
   };
 
@@ -528,6 +574,7 @@ export function App() {
         liveRoomIds={liveRoomIds}
         sharedRoot={sharedRoot}
         sharedExists={sharedExists}
+        sharedError={sharedError}
         sharedSubpath={sharedSubpath}
         entries={fileEntries}
         pinnedFiles={activeRoom?.pinned_files || []}
@@ -651,6 +698,13 @@ export function App() {
               onFocusAgent={(aid) => setSelectedTargets([aid])}
               onShowAll={() => setSelectedTargets(ALL_AGENTS)}
               onCrossReview={handleCrossReview}
+              agentModels={config.agent_models}
+              agentEfforts={config.agent_effort}
+              agentHealth={telemetry?.agents || []}
+              modelCatalogs={modelCatalogs}
+              refreshingModels={refreshingModels}
+              onRefreshModels={() => void loadModelCatalogs(true)}
+              onModelChange={handleModelChange}
             />
             <Composer
               value={inputText}
@@ -717,6 +771,7 @@ export function App() {
         config={config}
         dataDir={dataDir}
         agents={telemetry?.agents || []}
+        catalogs={modelCatalogs}
         onClose={() => setSettingsOpen(false)}
         onSave={async (patch) => {
           const res = await api.patchSettings(patch);

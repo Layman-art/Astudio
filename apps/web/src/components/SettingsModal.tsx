@@ -1,13 +1,37 @@
 import React, { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { AGENT_META, ALL_AGENTS, type AgentHealth, type AgentId, type AstudioConfig } from "../types";
+import {
+  AGENT_META,
+  ALL_AGENTS,
+  type AgentHealth,
+  type AgentId,
+  type AstudioConfig,
+  type ModelCatalogs,
+} from "../types";
+import { resolveModelState } from "./ModelPicker";
 import { AgentDot, Banner, Button, INPUT_CLASS, Modal, Select, Switch, cx } from "./ui";
+
+/** Shown when a CLI gives us no default to read; says where that choice actually lives. */
+const UNKNOWN_DEFAULT_HINT: Record<AgentId, string> = {
+  agy: "Antigravity 不公开默认型号，可在终端用 agy models 查看可选项",
+  claude: "~/.claude/settings.json 里没有指定，由 Claude Code 按账号决定",
+  codex: "~/.codex/config.toml 里没有指定，由 Codex 按账号决定",
+};
+
+/** "2.1.335 (Claude Code)" and "codex-cli 0.173.0" both read better as just "v2.1.335". */
+function versionLabel(raw: string | null): string {
+  if (!raw) return "";
+  const num = raw.match(/\d+(?:\.\d+)+/);
+  return num ? `v${num[0]}` : raw;
+}
 
 interface SettingsModalProps {
   open: boolean;
   config: AstudioConfig;
   dataDir: string;
   agents: AgentHealth[];
+  /** Models each CLI offers; null until loaded, and the fields still take typed names. */
+  catalogs: ModelCatalogs | null;
   onClose: () => void;
   onSave: (patch: Partial<AstudioConfig>) => Promise<void>;
 }
@@ -17,6 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
   dataDir,
   agents,
+  catalogs,
   onClose,
   onSave,
 }) => {
@@ -222,48 +247,91 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {/* Per-agent model / effort */}
       <section>
-        <SectionTitle hint="留空则沿用 CLI 默认配置">模型与推理强度</SectionTitle>
+        <SectionTitle hint="留空则沿用 CLI 默认；也可以在对话栏头直接点模型名切换">模型与推理强度</SectionTitle>
         <div className="divide-y divide-line rounded-xl bg-surface px-4">
           {ALL_AGENTS.map((aid) => {
             const meta = AGENT_META[aid];
             const health = agents.find((a) => a.agent_id === aid);
+            const override = models[aid].trim();
+            const catalog = catalogs?.[aid];
+            const { cliModel, cliEffort, efforts: modelEfforts } = resolveModelState(
+              { model: override || null, effort: efforts[aid] || null },
+              health,
+              catalog
+            );
+            // Keep a saved effort selectable even if the chosen model does not list it
+            const effortOptions =
+              efforts[aid] && !modelEfforts.includes(efforts[aid]) ? [...modelEfforts, efforts[aid]] : modelEfforts;
             return (
-              <div key={aid} className="flex items-center gap-3 py-2.5">
-                <div className="w-32 shrink-0">
-                  <div className="flex items-center gap-2 text-ui font-medium text-ink">
-                    <AgentDot agentId={aid} />
-                    {meta.name}
+              <div key={aid} className="py-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="w-32 shrink-0">
+                    <div className="flex items-center gap-2 text-ui font-medium text-ink">
+                      <AgentDot agentId={aid} />
+                      {meta.name}
+                    </div>
+                    <div className="truncate pl-4 text-micro text-subtle">
+                      {health?.status === "ready"
+                        ? versionLabel(health.version) || "已就绪"
+                        : health?.status === "error"
+                        ? "探测异常"
+                        : "未检测到 CLI"}
+                    </div>
                   </div>
-                  <div className="truncate pl-4 text-micro text-subtle">
-                    {health?.status === "ready"
-                      ? health.version || "已就绪"
-                      : health?.status === "error"
-                      ? "探测异常"
-                      : "未检测到 CLI"}
-                  </div>
+                  <input
+                    type="text"
+                    value={models[aid]}
+                    onChange={(e) => setModels((m) => ({ ...m, [aid]: e.target.value }))}
+                    placeholder={cliModel ? `${cliModel}（CLI 默认）` : "CLI 默认模型"}
+                    list={`model-options-${aid}`}
+                    aria-label={`${meta.name} 模型`}
+                    className={cx(INPUT_CLASS, "h-8 min-w-0 flex-1 px-2.5 font-mono text-xs")}
+                  />
+                  <Select
+                    value={efforts[aid]}
+                    onChange={(e) => setEfforts((ef) => ({ ...ef, [aid]: e.target.value }))}
+                    aria-label={`${meta.name} 推理强度`}
+                    tall
+                    className="w-28 shrink-0"
+                  >
+                    <option value="">{cliEffort ? `默认 · ${cliEffort}` : "默认强度"}</option>
+                    {effortOptions.map((e) => (
+                      <option key={e} value={e}>
+                        {e}
+                      </option>
+                    ))}
+                  </Select>
+                  <datalist id={`model-options-${aid}`}>
+                    {(catalog?.models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </datalist>
                 </div>
-                <input
-                  type="text"
-                  value={models[aid]}
-                  onChange={(e) => setModels((m) => ({ ...m, [aid]: e.target.value }))}
-                  placeholder="默认模型（可填模型名）"
-                  aria-label={`${meta.name} 模型`}
-                  className={cx(INPUT_CLASS, "h-8 min-w-0 flex-1 px-2.5 font-mono text-xs")}
-                />
-                <Select
-                  value={efforts[aid]}
-                  onChange={(e) => setEfforts((ef) => ({ ...ef, [aid]: e.target.value }))}
-                  aria-label={`${meta.name} 推理强度`}
-                  tall
-                  className="w-28 shrink-0"
-                >
-                  <option value="">默认强度</option>
-                  <option value="low">low</option>
-                  <option value="medium">medium</option>
-                  <option value="high">high</option>
-                  <option value="xhigh">xhigh</option>
-                  <option value="max">max</option>
-                </Select>
+                {/* What will actually run, so an empty field is never a mystery */}
+                {health?.available && (
+                  <p className="mt-1.5 truncate pl-[140px] text-micro text-subtle">
+                    当前使用{" "}
+                    {override ? (
+                      <>
+                        <span className="font-mono text-body">{override}</span>（在此指定）
+                        {cliModel && (
+                          <>
+                            {" · "}CLI 默认是 <span className="font-mono">{cliModel}</span>
+                          </>
+                        )}
+                      </>
+                    ) : cliModel ? (
+                      <>
+                        <span className="font-mono text-body">{cliModel}</span>
+                        {" · "}CLI 默认{health.default_source ? `，来自 ${health.default_source}` : ""}
+                      </>
+                    ) : (
+                      <>CLI 默认模型{" · "}{UNKNOWN_DEFAULT_HINT[aid]}</>
+                    )}
+                  </p>
+                )}
               </div>
             );
           })}

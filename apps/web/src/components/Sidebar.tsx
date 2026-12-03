@@ -28,6 +28,8 @@ interface SidebarProps {
   liveRoomIds: Set<string>;
   sharedRoot: string | null;
   sharedExists: boolean;
+  /** Set when the folder exists but the OS refused to list it. */
+  sharedError: string | null;
   sharedSubpath: string;
   entries: FileEntry[];
   pinnedFiles: string[];
@@ -65,12 +67,56 @@ const SectionLabel: React.FC<{ title?: string; children: React.ReactNode }> = ({
   </span>
 );
 
+interface InlineCreateProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onCancel: () => void;
+  placeholder: string;
+  label: string;
+}
+
+/**
+ * One-line "name it, press Enter" form. It has to be easy to back out of after a stray
+ * click: Esc, the cancel button, or simply clicking elsewhere while it is still empty.
+ */
+const InlineCreate: React.FC<InlineCreateProps> = ({ value, onChange, onSubmit, onCancel, placeholder, label }) => {
+  // The buttons must not steal focus, or the blur handler would fire before their click.
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+  return (
+    <form onSubmit={onSubmit} className="mb-1 flex shrink-0 items-center gap-0.5">
+      <input
+        type="text"
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) onCancel();
+        }}
+        onBlur={() => {
+          if (!value.trim()) onCancel();
+        }}
+        placeholder={placeholder}
+        aria-label={label}
+        className={cx(INPUT_CLASS, "h-8 w-full min-w-0 px-2.5 text-ui")}
+      />
+      <IconButton type="submit" label="确定（回车）" disabled={!value.trim()} onMouseDown={keepFocus}>
+        <Check className="h-3.5 w-3.5" />
+      </IconButton>
+      <IconButton label="取消（Esc）" onMouseDown={keepFocus} onClick={onCancel}>
+        <X className="h-3.5 w-3.5" />
+      </IconButton>
+    </form>
+  );
+};
+
 export const Sidebar: React.FC<SidebarProps> = ({
   rooms,
   activeRoomId,
   liveRoomIds,
   sharedRoot,
   sharedExists,
+  sharedError,
   sharedSubpath,
   entries,
   pinnedFiles,
@@ -232,30 +278,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const currentSharedFullDir =
     sharedRoot && sharedSubpath ? `${sharedRoot}/${sharedSubpath}` : sharedRoot;
 
+  const libraryName = sharedRoot ? sharedRoot.split(/[\\/]/).filter(Boolean).pop() ?? null : null;
+
   const isPinned = (p: string) => pinnedFiles.includes(p);
 
   const inlineInput = cx(INPUT_CLASS, "h-8 w-full min-w-0 px-2.5 text-ui");
 
   return (
     <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-surface">
-      {/* Title strip: draggable, and clears the macOS traffic lights */}
-      <div
-        className={cx(
-          "app-drag flex h-12 shrink-0 items-center justify-between pr-2.5",
-          IS_MAC_DESKTOP ? "pl-[78px]" : "pl-5"
-        )}
-      >
-        <span className="font-serif text-[17px] font-semibold tracking-tight text-ink">Astudio</span>
-        <IconButton
-          label="新建会话"
-          className="app-no-drag"
-          onClick={() => {
-            setCreatingRoom((v) => !v);
-            setNewRoomTitle("");
-          }}
-        >
-          <Plus className="h-4 w-4" />
-        </IconButton>
+      {/* On macOS the top strip belongs to the traffic lights alone, level with the main
+          header; the wordmark starts the sidebar's own content underneath. */}
+      {IS_MAC_DESKTOP && <div className="app-drag h-12 shrink-0" />}
+      <div className={cx("app-drag flex shrink-0 items-center px-5", IS_MAC_DESKTOP ? "h-8 pb-1" : "h-12")}>
+        <span className="font-serif text-[19px] leading-none font-semibold tracking-tight text-ink">Astudio</span>
       </div>
 
       {sidebarErr && (
@@ -265,26 +300,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       {/* Rooms */}
-      <section className="flex max-h-[38%] min-h-0 shrink-0 flex-col px-2.5 pb-2.5">
-        <div className="flex h-7 shrink-0 items-center px-2.5">
+      <section className="flex max-h-[38%] min-h-0 shrink-0 flex-col px-2.5 pt-2 pb-2.5">
+        <div className="flex h-7 shrink-0 items-center justify-between pl-2.5">
           <SectionLabel>会话</SectionLabel>
+          <IconButton
+            size="xs"
+            active={creatingRoom}
+            aria-expanded={creatingRoom}
+            label={creatingRoom ? "取消新建" : "新建会话"}
+            // Keep focus in the name field so this click toggles instead of blur-closing then reopening
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setCreatingRoom((v) => !v);
+              setNewRoomTitle("");
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </IconButton>
         </div>
 
         {creatingRoom && (
-          <form onSubmit={handleCreateRoom} className="mb-1 shrink-0">
-            <input
-              type="text"
-              autoFocus
-              value={newRoomTitle}
-              onChange={(e) => setNewRoomTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setCreatingRoom(false);
-              }}
-              placeholder="会话名称，如：微电网 PINN 推导"
-              aria-label="新会话名称（回车创建）"
-              className={inlineInput}
-            />
-          </form>
+          <InlineCreate
+            value={newRoomTitle}
+            onChange={setNewRoomTitle}
+            onSubmit={handleCreateRoom}
+            onCancel={() => {
+              setCreatingRoom(false);
+              setNewRoomTitle("");
+            }}
+            placeholder="会话名称，回车创建"
+            label="新会话名称"
+          />
         )}
 
         <div className="min-h-0 flex-1 space-y-px overflow-y-auto">
@@ -412,15 +458,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleBrowserFileInput} />
 
         <div className="flex h-7 shrink-0 items-center justify-between pl-2.5">
-          <SectionLabel title="支持拖入文件上传；点击图钉可把文件共享给全部 Agent；Agent 自动写入或删除共享库仍受红线保护。">
-            资料库
-          </SectionLabel>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <SectionLabel title="支持拖入文件上传；点击图钉可把文件共享给全部 Agent；Agent 自动写入或删除共享库仍受红线保护。">
+              资料库
+            </SectionLabel>
+            {sharedExists && libraryName && (
+              <span title={sharedRoot ?? undefined} className="truncate text-micro text-faint">
+                {libraryName}
+              </span>
+            )}
+          </div>
           {sharedExists && (
-            <div className="flex items-center">
+            <div className="flex shrink-0 items-center">
               <IconButton size="xs" label="上传 / 导入文件到当前目录" onClick={handleUploadClick}>
                 <Upload className="h-3.5 w-3.5" />
               </IconButton>
-              <IconButton size="xs" label="新建文件夹" onClick={() => setCreatingFolder((v) => !v)}>
+              <IconButton
+                size="xs"
+                active={creatingFolder}
+                aria-expanded={creatingFolder}
+                label={creatingFolder ? "取消新建文件夹" : "新建文件夹"}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setCreatingFolder((v) => !v);
+                  setNewFolderName("");
+                }}
+              >
                 <FolderPlus className="h-3.5 w-3.5" />
               </IconButton>
               {window.astudioDesktop && currentSharedFullDir && (
@@ -463,25 +526,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             {creatingFolder && (
-              <form onSubmit={handleCreateFolder} className="mb-1 shrink-0">
-                <input
-                  type="text"
-                  autoFocus
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setCreatingFolder(false);
-                  }}
-                  placeholder="文件夹名称，回车新建"
-                  aria-label="新建文件夹名称（回车新建）"
-                  className={inlineInput}
-                />
-              </form>
+              <InlineCreate
+                value={newFolderName}
+                onChange={setNewFolderName}
+                onSubmit={handleCreateFolder}
+                onCancel={() => {
+                  setCreatingFolder(false);
+                  setNewFolderName("");
+                }}
+                placeholder="文件夹名称，回车新建"
+                label="新建文件夹名称"
+              />
             )}
 
-            {entries.length === 0 ? (
+            {sharedError ? (
               <div className="px-2.5 pt-1 text-xs leading-relaxed text-subtle">
-                <p>这个目录还是空的。把论文、代码或数据拖到这里即可上传。</p>
+                <p className="text-warn">系统没有允许 Astudio 读取这个目录，所以这里列不出文件。</p>
+                <p className="mt-1.5">
+                  请在「系统设置 › 隐私与安全性 › 文件与文件夹」里为 Astudio 打开这个云盘的访问权限，然后刷新。
+                </p>
+                <Button variant="outline" size="sm" className="mt-2.5" onClick={onRefreshFiles}>
+                  <RefreshCw className="h-3 w-3" />
+                  刷新
+                </Button>
+              </div>
+            ) : entries.length === 0 ? (
+              <div className="px-2.5 pt-1 text-xs leading-relaxed text-subtle">
+                <p>
+                  {sharedSubpath
+                    ? "这个文件夹还是空的。"
+                    : `已连接「${libraryName ?? "共享库"}」，里面还没有文件。`}
+                  把论文、代码或数据拖到这里即可上传。
+                </p>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   <Button variant="outline" size="sm" onClick={handleUploadClick}>
                     <Upload className="h-3 w-3" />
