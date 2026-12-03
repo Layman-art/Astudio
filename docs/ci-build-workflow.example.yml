@@ -1,0 +1,64 @@
+name: Build Astudio (macOS & Windows)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Run Python backend test suite
+        working-directory: backend
+        run: |
+          uv sync --frozen --extra dev
+          uv run --extra dev pytest -v
+
+  build-desktop:
+    needs: backend-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install & build web renderer
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+      - name: Install & build Electron desktop
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: Verify clean backend staging (zero .pyc leaks)
+        shell: bash
+        run: |
+          ! find backend/astudio_backend -name '*.pyc' | grep -q .
+      - name: Package installer (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: npx electron-builder --mac --publish never
+      - name: Package installer (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astudio-${{ matrix.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.zip

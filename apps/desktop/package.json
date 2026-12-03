@@ -1,0 +1,59 @@
+{
+  "name": "astudio-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Astudio - Cross-platform desktop workbench unifying Antigravity, Claude Code, and Codex",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -n web,electron \"npm --prefix ../web run dev\" \"wait-on http://127.0.0.1:5173 && tsc -p tsconfig.json && electron .\"",
+    "build": "npm --prefix ../web run build && tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "electron": "^39.8.10",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "org.astudio.workbench",
+    "productName": "Astudio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist-electron/**/*",
+      {
+        "from": "../web/dist",
+        "to": "renderer",
+        "filter": ["**/*"]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "../../backend/astudio_backend",
+        "to": "backend/astudio_backend",
+        "filter": ["**/*.py", "!**/__pycache__/**", "!**/*.pyc", "!**/*.pyo"]
+      },
+      {
+        "from": "../../backend/pyproject.toml",
+        "to": "backend/pyproject.toml"
+      },
+      {
+        "from": "../../backend/uv.lock",
+        "to": "backend/uv.lock"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    }
+  }
+}
