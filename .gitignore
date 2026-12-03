@@ -39,6 +39,7 @@ venv/
 .mypy_cache/
 dist/
 build/
+!apps/desktop/build/
 *.egg-info/
 
 # Node / Electron / Vite

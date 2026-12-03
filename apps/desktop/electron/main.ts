@@ -123,7 +123,8 @@ function startPythonBackend(): void {
     args = ["-m", "astudio_backend.main"];
   } else if (uvBin) {
     cmd = uvBin;
-    args = ["run", "--frozen", "python", "-m", "astudio_backend.main"];
+    // --no-editable avoids writing .egg-info into read-only .app/Contents/Resources/backend
+    args = ["run", "--frozen", "--no-dev", "--no-editable", "python", "-m", "astudio_backend.main"];
   } else {
     cmd = isWin ? "python" : "python3";
     args = ["-m", "astudio_backend.main"];
@@ -322,7 +323,8 @@ app.whenReady().then(async () => {
   backendUrl = `http://127.0.0.1:${backendPort}`;
   startPythonBackend();
 
-  const ok = await waitForAuthenticatedBackend(25000);
+  // Allow extra time on very first packaged launch if uv needs to provision userData/py-venv
+  const ok = await waitForAuthenticatedBackend(60000);
   if (!ok) {
     dialog.showErrorBox(
       "Astudio 后端启动失败",

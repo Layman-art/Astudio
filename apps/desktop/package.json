@@ -49,10 +49,13 @@
       }
     ],
     "mac": {
+      "icon": "build/icon.png",
       "category": "public.app-category.developer-tools",
-      "target": ["dmg", "zip"]
+      "identity": null,
+      "target": ["dmg", "dir"]
     },
     "win": {
+      "icon": "build/icon.png",
       "target": ["nsis", "portable"]
     }
   }
