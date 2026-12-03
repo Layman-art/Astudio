@@ -63,7 +63,10 @@ ALLOWED_ORIGINS = {
     "http://127.0.0.1:5173",
     "http://localhost:5173",
     "app://astudio",
-    "null",  # Electron file:// renderer origin
+    "null",  # Electron file:// renderer on fetch/XHR, where the origin is opaque
+    # ...and on WebSocket handshakes, where Chromium serialises the same origin as
+    # "file://". Without this the packaged app never receives live events.
+    "file://",
 }
 
 

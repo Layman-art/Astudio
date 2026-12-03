@@ -107,6 +107,17 @@ def test_api_auth_and_file_security(tmp_path: Path) -> None:
             with client.websocket_connect("/ws"):
                 pass
 
+        # The packaged Electron renderer is loaded from file://, and Chromium sends
+        # "Origin: file://" on WebSocket handshakes (not "null" as it does for fetch).
+        for renderer_origin in ("file://", "null", "http://127.0.0.1:5173"):
+            with client.websocket_connect(f"/ws?token={token}", headers={"origin": renderer_origin}):
+                pass
+
+        # An unlisted origin is still refused, even with a valid token
+        with pytest.raises(Exception):
+            with client.websocket_connect(f"/ws?token={token}", headers={"origin": "https://evil.example"}):
+                pass
+
 
 def test_shared_library_crud_and_room_delete(tmp_path: Path) -> None:
     token = "crud-test-token"
