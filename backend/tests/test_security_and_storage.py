@@ -106,3 +106,43 @@ def test_api_auth_and_file_security(tmp_path: Path) -> None:
         with pytest.raises(Exception):
             with client.websocket_connect("/ws"):
                 pass
+
+
+def test_shared_library_crud_and_room_delete(tmp_path: Path) -> None:
+    token = "crud-test-token"
+    shared = tmp_path / "SeaDrive" / "AI资料共享库"
+    shared.mkdir(parents=True)
+    app = create_app(data_dir=tmp_path / "data", api_token=token, backend_port=18998)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        assert client.patch("/api/settings", headers=headers, json={"shared_library_path": str(shared)}).status_code == 200
+
+        # 1. Mkdir inside shared library
+        r_mk = client.post("/api/files/shared/mkdir", headers=headers, json={"subpath": "", "name": "papers"})
+        assert r_mk.status_code == 200
+        assert (shared / "papers").is_dir()
+
+        # 2. Upload file via multipart
+        r_up = client.post(
+            "/api/files/shared/upload",
+            headers=headers,
+            data={"subpath": "papers"},
+            files={"files": ("demo.tex", b"\\section{RLC}\n$H(s)$", "text/plain")},
+        )
+        assert r_up.status_code == 200
+        uploaded_path = r_up.json()["uploaded"][0]["path"]
+        assert Path(uploaded_path).exists()
+
+        # 3. Pin file to a new room, then delete the file -> auto-unpinned!
+        new_room = client.post("/api/rooms", headers=headers, json={"title": "Seminar Room"}).json()
+        client.patch(f"/api/rooms/{new_room['id']}", headers=headers, json={"pinned_files": [uploaded_path]})
+        assert client.delete(f"/api/files/shared?path={uploaded_path}", headers=headers).status_code == 200
+        assert not Path(uploaded_path).exists()
+
+        # Cannot delete shared library root itself
+        assert client.delete(f"/api/files/shared?path={shared}", headers=headers).status_code == 403
+
+        # 4. Delete newly created room cleanly
+        assert client.delete(f"/api/rooms/{new_room['id']}", headers=headers).json()["deleted"] is True
+        assert client.get(f"/api/rooms/{new_room['id']}/messages", headers=headers).status_code == 404

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -39,6 +39,9 @@ from .models import (
     RoomCreate,
     RoomUpdate,
     SendMessageRequest,
+    SharedImportPathsRequest,
+    SharedMkdirRequest,
+    StartSeminarRequest,
 )
 from .policy.engine import PolicyEngine
 from .storage.db import Database
@@ -46,10 +49,14 @@ from .telemetry.quota import QuotaCollector
 from .workspace.files import (
     IMAGE_EXTS,
     authorize_path,
+    create_shared_folder,
+    delete_shared_entry,
+    import_local_files_to_shared,
     init_recommended_library_folders,
     is_within_root,
     list_directory,
     read_text_preview,
+    save_shared_file_bytes,
 )
 
 ALLOWED_ORIGINS = {
@@ -380,7 +387,7 @@ def create_app(
 
     @app.delete("/api/rooms/{room_id}", dependencies=[Depends(require_api_auth)])
     async def delete_room(room_id: str) -> dict[str, bool]:
-        await agent_manager.cancel(room_id)
+        await agent_manager.stop_seminar(room_id)
         policy_engine.clear_session_grants(room_id)
         ok = await db.delete_room(room_id)
         return {"deleted": ok}
@@ -434,8 +441,65 @@ def create_app(
 
     @app.post("/api/rooms/{room_id}/stop", dependencies=[Depends(require_api_auth)])
     async def stop_room(room_id: str, agent_id: AgentId | None = Query(default=None)) -> dict[str, bool]:
-        await agent_manager.cancel(room_id, agent_id)
+        if agent_id is None:
+            await agent_manager.stop_seminar(room_id)
+        else:
+            await agent_manager.cancel(room_id, agent_id)
         return {"stopped": True}
+
+    # ------------------------------------------------------------------
+    # Multi-Agent Group Seminar (Chair-led Research Discussion)
+    # ------------------------------------------------------------------
+    @app.get("/api/rooms/{room_id}/seminar", dependencies=[Depends(require_api_auth)])
+    async def get_seminar(room_id: str) -> dict[str, Any]:
+        return agent_manager.get_seminar_status(room_id)
+
+    @app.post("/api/rooms/{room_id}/seminar", dependencies=[Depends(require_api_auth)])
+    async def start_seminar(room_id: str, body: StartSeminarRequest) -> dict[str, Any]:
+        try:
+            return await agent_manager.start_seminar(
+                room_id=room_id,
+                topic=body.topic,
+                chair=body.chair,
+                participants=body.participants,
+                rounds=body.rounds,
+                pinned_files=body.pinned_files,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/rooms/{room_id}/seminar/stop", dependencies=[Depends(require_api_auth)])
+    async def stop_seminar_route(room_id: str) -> dict[str, bool]:
+        await agent_manager.stop_seminar(room_id)
+        return {"stopped": True}
+
+    @app.post("/api/rooms/{room_id}/seminar/export", dependencies=[Depends(require_api_auth)])
+    async def export_seminar_minutes(room_id: str) -> dict[str, Any]:
+        root = config_store.config.shared_library_path
+        if not root or not Path(root).exists():
+            raise HTTPException(status_code=400, detail="Shared library path is not configured")
+        room = await db.get_room(room_id)
+        if not room:
+            raise HTTPException(status_code=404, detail="Room not found")
+        msgs = await db.list_messages(room_id, limit=200)
+        if not msgs:
+            raise HTTPException(status_code=400, detail="No messages to export")
+
+        from datetime import datetime, timezone
+
+        ts_label = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+        safe_title = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in room.title)[:24] or "seminar"
+        agent_names = {"agy": "Antigravity", "claude": "Claude Code", "codex": "Codex"}
+        lines = [f"# 科研组会纪要 — {room.title}\n"]
+        for m in msgs:
+            who = "主持人/议题" if m.role == "user" else agent_names.get(m.agent_id or "", "Assistant")
+            lines.append(f"## {who} ({m.created_at})\n\n{m.content}\n")
+        md_bytes = "\n---\n\n".join(lines).encode("utf-8")
+        sub = "03_notes_and_drafts" if (Path(root) / "03_notes_and_drafts").exists() else ""
+        entry = await asyncio.to_thread(
+            save_shared_file_bytes, root, sub, f"组会纪要_{safe_title}_{ts_label}.md", md_bytes
+        )
+        return {"exported": entry.model_dump()}
 
     # ------------------------------------------------------------------
     # Approvals
@@ -476,6 +540,68 @@ def create_app(
             raise HTTPException(status_code=400, detail="Shared library path is not configured")
         created = await asyncio.to_thread(init_recommended_library_folders, root)
         return {"created": created}
+
+    @app.post("/api/files/shared/mkdir", dependencies=[Depends(require_api_auth)])
+    async def mkdir_shared(body: SharedMkdirRequest) -> dict[str, Any]:
+        root = config_store.config.shared_library_path
+        if not root:
+            raise HTTPException(status_code=400, detail="Shared library path is not configured")
+        try:
+            entry = await asyncio.to_thread(create_shared_folder, root, body.subpath, body.name)
+            return {"entry": entry.model_dump()}
+        except (ValueError, PermissionError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/files/shared/upload", dependencies=[Depends(require_api_auth)])
+    async def upload_shared_files(
+        subpath: str = Form(default=""),
+        files: list[UploadFile] = File(...),
+    ) -> dict[str, Any]:
+        root = config_store.config.shared_library_path
+        if not root:
+            raise HTTPException(status_code=400, detail="Shared library path is not configured")
+        saved: list[dict[str, Any]] = []
+        for uf in files:
+            data = await uf.read()
+            try:
+                entry = await asyncio.to_thread(
+                    save_shared_file_bytes, root, subpath, uf.filename or "uploaded_file", data
+                )
+                saved.append(entry.model_dump())
+            except (ValueError, PermissionError, FileNotFoundError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        return {"uploaded": saved}
+
+    @app.post("/api/files/shared/import-paths", dependencies=[Depends(require_api_auth)])
+    async def import_shared_paths(body: SharedImportPathsRequest) -> dict[str, Any]:
+        root = config_store.config.shared_library_path
+        if not root:
+            raise HTTPException(status_code=400, detail="Shared library path is not configured")
+        try:
+            entries = await asyncio.to_thread(import_local_files_to_shared, root, body.subpath, body.paths)
+            return {"imported": [e.model_dump() for e in entries]}
+        except (ValueError, PermissionError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/files/shared", dependencies=[Depends(require_api_auth)])
+    async def delete_shared_file(path: str = Query(...)) -> dict[str, Any]:
+        root = config_store.config.shared_library_path
+        if not root:
+            raise HTTPException(status_code=400, detail="Shared library path is not configured")
+        try:
+            removed = await asyncio.to_thread(delete_shared_entry, root, path)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+        # Clean deleted path out of any room's pinned_files
+        rooms = await db.list_rooms()
+        for r in rooms:
+            if any(p == removed or p.startswith(removed + os.sep) for p in r.pinned_files):
+                remaining = [p for p in r.pinned_files if p != removed and not p.startswith(removed + os.sep)]
+                await db.update_room(r.id, pinned_files=remaining)
+        return {"deleted": removed}
 
     @app.get("/api/files/preview", dependencies=[Depends(require_api_auth)])
     async def preview_file(path: str = Query(...), room_id: str | None = Query(default=None)) -> dict[str, Any]:

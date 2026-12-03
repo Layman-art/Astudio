@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from .config import AgentId, PermissionMode
 
-ViewMode = Literal["split", "single", "audit"]
+ViewMode = Literal["split", "single", "seminar", "audit"]
 ApprovalStatus = Literal["pending", "approved", "approved_session", "denied", "auto_allowed", "auto_denied"]
 RiskLevel = Literal["low", "medium", "high"]
 
@@ -77,6 +77,24 @@ class CrossReviewRequest(BaseModel):
     reviewers: list[AgentId]
     focus: Literal["math_derivation", "code_verification", "paper_polish", "general"] = "math_derivation"
     extra_instructions: str = ""
+
+
+class StartSeminarRequest(BaseModel):
+    topic: str = Field(..., min_length=1)
+    chair: AgentId = "agy"
+    participants: list[AgentId] = Field(default_factory=lambda: ["agy", "claude", "codex"])
+    rounds: int = Field(default=2, ge=1, le=5)
+    pinned_files: list[str] = Field(default_factory=list)
+
+
+class SharedMkdirRequest(BaseModel):
+    subpath: str = ""
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class SharedImportPathsRequest(BaseModel):
+    subpath: str = ""
+    paths: list[str] = Field(default_factory=list)
 
 
 class ApprovalRequestRecord(BaseModel):

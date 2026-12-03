@@ -8,6 +8,7 @@ import type {
   QuotaSnapshot,
   ReviewFocus,
   Room,
+  SeminarStatus,
 } from "./types";
 
 let baseUrl = "http://127.0.0.1:18765";
@@ -132,6 +133,24 @@ export const api = {
       { method: "POST" }
     ),
 
+  getSeminar: (roomId: string) => request<SeminarStatus>(`/api/rooms/${roomId}/seminar`),
+  startSeminar: (
+    roomId: string,
+    topic: string,
+    chair: AgentId,
+    participants: AgentId[],
+    rounds: number,
+    pinned_files: string[]
+  ) =>
+    request<{ started: boolean; user_message: MessageRecord }>(`/api/rooms/${roomId}/seminar`, {
+      method: "POST",
+      body: JSON.stringify({ topic, chair, participants, rounds, pinned_files }),
+    }),
+  stopSeminar: (roomId: string) =>
+    request<{ stopped: boolean }>(`/api/rooms/${roomId}/seminar/stop`, { method: "POST" }),
+  exportSeminarMinutes: (roomId: string) =>
+    request<{ exported: FileEntry }>(`/api/rooms/${roomId}/seminar/export`, { method: "POST" }),
+
   listApprovals: (roomId?: string) =>
     request<{ pending: ApprovalRecord[]; history: ApprovalRecord[] }>(
       `/api/approvals${roomId ? `?room_id=${roomId}` : ""}`
@@ -152,6 +171,36 @@ export const api = {
     ),
   initSharedFolders: () =>
     request<{ created: string[] }>("/api/files/shared/init-folders", { method: "POST" }),
+  mkdirShared: (subpath: string, name: string) =>
+    request<{ entry: FileEntry }>("/api/files/shared/mkdir", {
+      method: "POST",
+      body: JSON.stringify({ subpath, name }),
+    }),
+  importSharedPaths: (subpath: string, paths: string[]) =>
+    request<{ imported: FileEntry[] }>("/api/files/shared/import-paths", {
+      method: "POST",
+      body: JSON.stringify({ subpath, paths }),
+    }),
+  uploadSharedFiles: async (subpath: string, files: File[]) => {
+    const form = new FormData();
+    form.append("subpath", subpath);
+    for (const f of files) {
+      form.append("files", f, f.name);
+    }
+    const res = await fetch(`${baseUrl}/api/files/shared/upload`, {
+      method: "POST",
+      headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : {},
+      body: form,
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<{ uploaded: FileEntry[] }>;
+  },
+  deleteSharedFile: (path: string) =>
+    request<{ deleted: string }>(`/api/files/shared?path=${encodeURIComponent(path)}`, {
+      method: "DELETE",
+    }),
   previewFile: (path: string, roomId?: string) =>
     request<{
       kind: "text" | "image" | "pdf" | "binary";

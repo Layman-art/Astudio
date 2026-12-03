@@ -102,6 +102,8 @@ class AgentManager:
         self._running_tasks: dict[tuple[str, AgentId], asyncio.Task[None]] = {}
         self._slot_locks: dict[tuple[str, AgentId], asyncio.Lock] = {}
         self._active_turns: dict[str, ActiveTurnRegistration] = {}
+        self._seminar_tasks: dict[str, asyncio.Task[None]] = {}
+        self._seminar_status: dict[str, dict[str, Any]] = {}
 
     def _get_slot_lock(self, room_id: str, agent_id: AgentId) -> asyncio.Lock:
         key = (room_id, agent_id)
@@ -225,6 +227,318 @@ class AgentManager:
         valid_reviewers = [r for r in reviewers if r != src.agent_id] or reviewers
         return await self.send_prompt(room_id=room_id, content=prompt, targets=valid_reviewers, pinned_files=[])
 
+    # ------------------------------------------------------------------
+    # Multi-Agent Group Seminar (Chair-led Research Discussion)
+    # ------------------------------------------------------------------
+    def get_seminar_status(self, room_id: str) -> dict[str, Any]:
+        return self._seminar_status.get(
+            room_id,
+            {"room_id": room_id, "running": False, "stage": "idle", "round": 0, "total_rounds": 0},
+        )
+
+    async def start_seminar(
+        self,
+        *,
+        room_id: str,
+        topic: str,
+        chair: AgentId,
+        participants: list[AgentId],
+        rounds: int,
+        pinned_files: list[str],
+    ) -> dict[str, Any]:
+        room = await self.db.get_room(room_id)
+        if not room:
+            raise ValueError(f"Room not found: {room_id}")
+
+        # Ensure chair is always included and preserve order
+        ordered: list[AgentId] = [chair]
+        for p in participants:
+            if p in self._adapters and p not in ordered:
+                ordered.append(p)
+        if len(ordered) < 2:
+            for fallback in ("agy", "claude", "codex"):
+                if fallback not in ordered:
+                    ordered.append(fallback)  # type: ignore[arg-type]
+
+        await self.stop_seminar(room_id)
+
+        effective_pinned = pinned_files if pinned_files else room.pinned_files
+        hydrated = await asyncio.to_thread(
+            hydrate_pinned_files, effective_pinned, self._allowed_roots_for_room(room.local_dir)
+        )
+
+        names = {"agy": "Antigravity", "claude": "Claude Code", "codex": "Codex"}
+        roster_str = "、".join(names[p] for p in ordered)
+        user_msg = MessageRecord(
+            id=uuid.uuid4().hex[:14],
+            room_id=room_id,
+            role="user",
+            agent_id=None,
+            target_agents=ordered,
+            content=(
+                f"**【科研组会启动】** 主持人：**{names[chair]}** ｜ 参会：{roster_str} ｜ 讨论轮数：{rounds} 轮\n\n"
+                f"**议题**：{topic}"
+            ),
+            attachments=hydrated,
+            status="completed",
+            created_at=utc_now(),
+        )
+        await self.db.add_message(user_msg)
+        await self.emit({"type": "message_created", "message": user_msg.model_dump()})
+
+        task = asyncio.create_task(
+            self._run_seminar_loop(
+                room_id=room_id,
+                topic=topic,
+                chair=chair,
+                participants=ordered,
+                rounds=rounds,
+                pinned=hydrated,
+            )
+        )
+        self._seminar_tasks[room_id] = task
+        return {
+            "started": True,
+            "user_message": user_msg.model_dump(),
+            "chair": chair,
+            "participants": ordered,
+            "rounds": rounds,
+        }
+
+    async def stop_seminar(self, room_id: str) -> None:
+        task = self._seminar_tasks.pop(room_id, None)
+        if task and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+        await self.cancel(room_id)
+        status = {
+            "room_id": room_id,
+            "running": False,
+            "stage": "stopped",
+            "round": 0,
+            "total_rounds": 0,
+            "current_speaker": None,
+            "chair": self._seminar_status.get(room_id, {}).get("chair"),
+            "label": "组会已停止",
+        }
+        self._seminar_status[room_id] = status
+        await self.emit({"type": "seminar_status", **status})
+
+    async def _emit_seminar_status(
+        self,
+        room_id: str,
+        *,
+        running: bool,
+        stage: str,
+        round_num: int,
+        total_rounds: int,
+        chair: AgentId,
+        current_speaker: AgentId | None,
+        label: str,
+    ) -> None:
+        status = {
+            "room_id": room_id,
+            "running": running,
+            "stage": stage,
+            "round": round_num,
+            "total_rounds": total_rounds,
+            "chair": chair,
+            "current_speaker": current_speaker,
+            "label": label,
+        }
+        self._seminar_status[room_id] = status
+        await self.emit({"type": "seminar_status", **status})
+
+    def _format_transcript(self, transcript: list[tuple[str, str, str]], max_per_entry: int = 3200) -> str:
+        blocks: list[str] = []
+        for stage_title, speaker, body in transcript:
+            clipped = body.strip()
+            if len(clipped) > max_per_entry:
+                clipped = clipped[:max_per_entry] + "\n...（已截断过长段落）"
+            blocks.append(f"### {stage_title} — {speaker}\n{clipped}")
+        return "\n\n".join(blocks)
+
+    async def _run_seminar_loop(
+        self,
+        *,
+        room_id: str,
+        topic: str,
+        chair: AgentId,
+        participants: list[AgentId],
+        rounds: int,
+        pinned: list[str],
+    ) -> None:
+        current_seminar_task = asyncio.current_task()
+        names: dict[AgentId, str] = {"agy": "Antigravity", "claude": "Claude Code", "codex": "Codex"}
+        guests = [p for p in participants if p != chair]
+        guest_names = "、".join(names[g] for g in guests)
+        transcript: list[tuple[str, str, str]] = []
+
+        async def speak(agent_id: AgentId, badge: str, prompt_text: str) -> str:
+            amsg = MessageRecord(
+                id=uuid.uuid4().hex[:14],
+                room_id=room_id,
+                role="assistant",
+                agent_id=agent_id,
+                target_agents=participants,
+                content=f"> **{badge}**\n\n",
+                thinking="",
+                status="streaming",
+                created_at=utc_now(),
+            )
+            await self.db.add_message(amsg)
+            await self.emit({"type": "message_created", "message": amsg.model_dump()})
+
+            async with self._get_slot_lock(room_id, agent_id):
+                await self._cancel_and_wait_locked(room_id, agent_id)
+                t = asyncio.create_task(
+                    self._run_agent_turn(
+                        room_id=room_id,
+                        agent_id=agent_id,
+                        msg=amsg,
+                        prompt=prompt_text,
+                        pinned=pinned,
+                        content_prefix=f"> **{badge}**\n\n",
+                    )
+                )
+                self._running_tasks[(room_id, agent_id)] = t
+            await t
+            saved = await self.db.get_message(amsg.id)
+            body = (saved.content if saved else "").replace(f"> **{badge}**\n\n", "", 1).strip()
+            transcript.append((badge, names[agent_id], body or "（本轮未返回有效正文）"))
+            return body
+
+        try:
+            # 1. Chair Opening
+            await self._emit_seminar_status(
+                room_id,
+                running=True,
+                stage="opening",
+                round_num=0,
+                total_rounds=rounds,
+                chair=chair,
+                current_speaker=chair,
+                label=f"主持人 {names[chair]} 正在开场拆题…",
+            )
+            opening_prompt = (
+                f"你是本次电气工程与人工智能科研组会的主持人（Chair），身份是 {names[chair]}。\n"
+                f"参会成员还有：{guest_names}。本次组会共进行 {rounds} 轮深入讨论。\n"
+                f"组会议题：{topic}\n\n"
+                "请你做【主持人开场发言】：\n"
+                "1. 清晰界定核心科学/工程问题、数学符号与关键假设（使用规范 LaTeX 公式）；\n"
+                "2. 提出初步分析框架与 2~3 个最关键的争议点/难点；\n"
+                f"3. 明确向 {guest_names} 提出需要他们重点回应、推导核查或补充实验设计的具体问题。\n"
+                "注意：保持学术精炼，直接切入实质内容。"
+            )
+            await speak(chair, f"🎙️ 主持人开场 · {names[chair]}", opening_prompt)
+
+            # 2. Discussion Rounds
+            for r in range(1, rounds + 1):
+                for guest in guests:
+                    await self._emit_seminar_status(
+                        room_id,
+                        running=True,
+                        stage="discussion",
+                        round_num=r,
+                        total_rounds=rounds,
+                        chair=chair,
+                        current_speaker=guest,
+                        label=f"第 {r}/{rounds} 轮 · {names[guest]} 正在回应发言…",
+                    )
+                    guest_prompt = (
+                        f"你正在参加由 {names[chair]} 主持的电气工程 + AI 科研组会（第 {r}/{rounds} 轮），你的身份是 {names[guest]}。\n"
+                        f"组会议题：{topic}\n\n"
+                        f"以下是截至目前为止的组会发言记录：\n\n{self._format_transcript(transcript)}\n\n"
+                        "请直接回应主持人及前面专家的具体观点：\n"
+                        "1. 明确指出你认同的部分，以及你发现的数学推导漏洞、假设缺陷或代码/实验隐患；\n"
+                        "2. 给出你自己的严谨推导、改进算法或数值验证方案（规范 LaTeX）；\n"
+                        "3. 可向其他参会专家提出 1~2 个尖锐的追问。"
+                    )
+                    await speak(guest, f"💬 第 {r} 轮专家发言 · {names[guest]}", guest_prompt)
+
+                # Intermediate Chair synthesis & probing if more rounds remain
+                if r < rounds:
+                    await self._emit_seminar_status(
+                        room_id,
+                        running=True,
+                        stage="chair_followup",
+                        round_num=r,
+                        total_rounds=rounds,
+                        chair=chair,
+                        current_speaker=chair,
+                        label=f"第 {r}/{rounds} 轮结束 · 主持人 {names[chair]} 点评追问…",
+                    )
+                    followup_prompt = (
+                        f"你是本次组会的主持人 {names[chair]}。第 {r}/{rounds} 轮专家发言已结束。\n"
+                        f"议题：{topic}\n\n"
+                        f"当前完整发言记录：\n\n{self._format_transcript(transcript)}\n\n"
+                        f"请你做【第 {r} 轮主持点评与追问】：\n"
+                        "1. 梳理本轮达成的共识与核心分歧；\n"
+                        f"2. 针对尚未闭环的数学细节、收敛性或实验验证问题，向 {guest_names} 抛出第 {r + 1} 轮聚焦追问。"
+                    )
+                    await speak(chair, f"🧭 第 {r} 轮主持点评与追问 · {names[chair]}", followup_prompt)
+
+            # 3. Chair Final Synthesis Minutes
+            await self._emit_seminar_status(
+                room_id,
+                running=True,
+                stage="closing",
+                round_num=rounds,
+                total_rounds=rounds,
+                chair=chair,
+                current_speaker=chair,
+                label=f"主持人 {names[chair]} 正在汇总最终组会纪要…",
+            )
+            closing_prompt = (
+                f"你是本次组会的主持人 {names[chair]}。全部 {rounds} 轮多 Agent 研讨已结束。\n"
+                f"议题：{topic}\n\n"
+                f"完整讨论记录如下：\n\n{self._format_transcript(transcript)}\n\n"
+                "请你撰写最终【科研组会纪要】：\n"
+                "1. **核心共识与最终推荐方案**（给出规范、完整的核心 LaTeX 公式与方法框架）；\n"
+                "2. **交锋中修正的错误与残留分歧**（客观记录各专家的关键贡献与待验证假设）；\n"
+                "3. **下一步可执行清单（Action Items）**（数学验算、仿真/AI 实验代码、IEEE 论文撰写建议）。"
+            )
+            await speak(chair, f"📋 最终组会纪要 · 主持人 {names[chair]}", closing_prompt)
+
+            await self._emit_seminar_status(
+                room_id,
+                running=False,
+                stage="completed",
+                round_num=rounds,
+                total_rounds=rounds,
+                chair=chair,
+                current_speaker=None,
+                label=f"组会已圆满结束（由 {names[chair]} 主持，共 {rounds} 轮）",
+            )
+        except asyncio.CancelledError:
+            await self._emit_seminar_status(
+                room_id,
+                running=False,
+                stage="stopped",
+                round_num=0,
+                total_rounds=rounds,
+                chair=chair,
+                current_speaker=None,
+                label="组会已手动停止",
+            )
+        except Exception as exc:
+            await self._emit_seminar_status(
+                room_id,
+                running=False,
+                stage="error",
+                round_num=0,
+                total_rounds=rounds,
+                chair=chair,
+                current_speaker=None,
+                label=f"组会异常中止：{exc}",
+            )
+        finally:
+            if self._seminar_tasks.get(room_id) is current_seminar_task:
+                self._seminar_tasks.pop(room_id, None)
+
     async def _cancel_and_wait_locked(self, room_id: str, agent_id: AgentId) -> None:
         self.policy_engine.reject_pending_for(room_id, agent_id, "Cancelled by user or superseded by new turn")
         await self._adapters[agent_id].cancel(room_id)
@@ -252,6 +566,7 @@ class AgentManager:
         msg: MessageRecord,
         prompt: str,
         pinned: list[str],
+        content_prefix: str = "",
     ) -> None:
         current_task = asyncio.current_task()
         room = await self.db.get_room(room_id)
@@ -400,7 +715,8 @@ class AgentManager:
 
         try:
             result = await self._adapters[agent_id].run_turn(ctx, cb)
-            final_text = "".join(text_buf) or result.text
+            body_text = "".join(text_buf) or result.text
+            final_text = f"{content_prefix}{body_text}" if content_prefix else body_text
             final_thinking = "".join(think_buf) or result.thinking
 
             # H7: Preserve BOTH partial scientific output AND error status/banner!
@@ -441,7 +757,8 @@ class AgentManager:
                 }
             )
         except asyncio.CancelledError:
-            partial_text = "".join(text_buf)
+            partial_body = "".join(text_buf)
+            partial_text = f"{content_prefix}{partial_body}" if content_prefix else partial_body
             partial_thinking = "".join(think_buf)
             try:
                 await self.db.update_message(
@@ -492,6 +809,12 @@ class AgentManager:
                 self._running_tasks.pop((room_id, agent_id), None)
 
     async def shutdown(self) -> None:
+        for stask in list(self._seminar_tasks.values()):
+            if not stask.done():
+                stask.cancel()
+        if self._seminar_tasks:
+            await asyncio.gather(*self._seminar_tasks.values(), return_exceptions=True)
+        self._seminar_tasks.clear()
         self.policy_engine.reject_all_pending("Server shutting down")
         tasks = list(self._running_tasks.values())
         for task in tasks:

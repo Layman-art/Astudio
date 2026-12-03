@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -195,6 +196,125 @@ def init_recommended_library_folders(shared_root: str) -> list[str]:
             target.mkdir(parents=True, exist_ok=True)
             created.append(name)
     return created
+
+
+def _sanitize_entry_name(name: str) -> str:
+    cleaned = name.strip().replace("/", "_").replace("\\", "_")
+    if not cleaned or cleaned in (".", "..") or "\x00" in cleaned:
+        raise ValueError("Invalid file or folder name")
+    return cleaned
+
+
+def _resolve_shared_subdir(shared_root: str, subpath: str = "") -> Path:
+    root = Path(shared_root).expanduser().resolve()
+    if not root.exists() or not root.is_dir():
+        raise FileNotFoundError("Shared library root does not exist")
+    target = (root / subpath).resolve(strict=False) if subpath.strip() else root
+    if not is_within_root(target, root):
+        raise PermissionError("Subpath escapes shared library root")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def create_shared_folder(shared_root: str, subpath: str, folder_name: str) -> FileEntry:
+    """Create a subfolder inside the user's SeaDrive shared library."""
+    root = Path(shared_root).expanduser().resolve()
+    parent = _resolve_shared_subdir(shared_root, subpath)
+    safe_name = _sanitize_entry_name(folder_name)
+    new_dir = (parent / safe_name).resolve(strict=False)
+    if not is_within_root(new_dir, root):
+        raise PermissionError("Folder escapes shared library root")
+    new_dir.mkdir(parents=True, exist_ok=True)
+    rel = str(new_dir.relative_to(root)).replace("\\", "/")
+    return FileEntry(
+        name=new_dir.name,
+        path=str(new_dir),
+        relative_path=rel,
+        is_dir=True,
+        size=0,
+        modified_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    )
+
+
+def save_shared_file_bytes(shared_root: str, subpath: str, filename: str, data: bytes) -> FileEntry:
+    """Write uploaded bytes into SeaDrive shared library safely (auto-deduplicating collisions)."""
+    root = Path(shared_root).expanduser().resolve()
+    parent = _resolve_shared_subdir(shared_root, subpath)
+    safe_name = _sanitize_entry_name(filename)
+    dest = (parent / safe_name).resolve(strict=False)
+    if not is_within_root(dest, root):
+        raise PermissionError("Destination escapes shared library root")
+    if dest.exists():
+        stem, suffix = dest.stem, dest.suffix
+        idx = 1
+        while (parent / f"{stem}_{idx}{suffix}").exists():
+            idx += 1
+        dest = (parent / f"{stem}_{idx}{suffix}").resolve(strict=False)
+    dest.write_bytes(data)
+    st = dest.stat()
+    rel = str(dest.relative_to(root)).replace("\\", "/")
+    return FileEntry(
+        name=dest.name,
+        path=str(dest),
+        relative_path=rel,
+        is_dir=False,
+        size=st.st_size,
+        modified_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+        extension=dest.suffix.lower(),
+    )
+
+
+def import_local_files_to_shared(shared_root: str, subpath: str, source_paths: list[str]) -> list[FileEntry]:
+    """Copy local files selected via native OS dialog into SeaDrive shared library."""
+    root = Path(shared_root).expanduser().resolve()
+    parent = _resolve_shared_subdir(shared_root, subpath)
+    imported: list[FileEntry] = []
+    for raw in source_paths:
+        src = Path(raw).expanduser().resolve()
+        if not src.exists() or not src.is_file():
+            continue
+        safe_name = _sanitize_entry_name(src.name)
+        dest = (parent / safe_name).resolve(strict=False)
+        if not is_within_root(dest, root):
+            continue
+        if dest == src:
+            continue
+        if dest.exists():
+            stem, suffix = dest.stem, dest.suffix
+            idx = 1
+            while (parent / f"{stem}_{idx}{suffix}").exists():
+                idx += 1
+            dest = (parent / f"{stem}_{idx}{suffix}").resolve(strict=False)
+        shutil.copy2(src, dest)
+        st = dest.stat()
+        rel = str(dest.relative_to(root)).replace("\\", "/")
+        imported.append(
+            FileEntry(
+                name=dest.name,
+                path=str(dest),
+                relative_path=rel,
+                is_dir=False,
+                size=st.st_size,
+                modified_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+                extension=dest.suffix.lower(),
+            )
+        )
+    return imported
+
+
+def delete_shared_entry(shared_root: str, target_path: str) -> str:
+    """Delete a user-selected file or folder strictly INSIDE shared_root (never root itself)."""
+    root = Path(shared_root).expanduser().resolve()
+    target = Path(target_path).expanduser().resolve(strict=False)
+    if not is_within_root(target, root) or _paths_equal_platform(target, root):
+        raise PermissionError("Cannot delete outside shared library or delete root itself")
+    if not target.exists():
+        raise FileNotFoundError(f"Not found: {target_path}")
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+    return str(target)
 
 
 def discover_recent_images(search_dirs: list[str], since_ts: float) -> list[str]:

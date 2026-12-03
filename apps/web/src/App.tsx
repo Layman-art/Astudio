@@ -12,6 +12,7 @@ import {
   Square,
   SquareTerminal,
   User,
+  Users,
   X,
 } from "lucide-react";
 import { ApiError, api, connectEventSocket, initApiBase, rawFileUrl } from "./api";
@@ -19,6 +20,7 @@ import { ApprovalModal } from "./components/ApprovalModal";
 import { FileSidebar } from "./components/FileSidebar";
 import { MessageCard } from "./components/MessageCard";
 import { QuotaDashboard } from "./components/QuotaDashboard";
+import { SeminarView } from "./components/SeminarView";
 import { SettingsModal } from "./components/SettingsModal";
 import {
   AGENT_META,
@@ -32,6 +34,7 @@ import {
   type QuotaSnapshot,
   type ReviewFocus,
   type Room,
+  type SeminarStatus,
   type ViewMode,
 } from "./types";
 
@@ -78,6 +81,7 @@ export function App() {
   // Approvals & Telemetry
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRecord[]>([]);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalRecord[]>([]);
+  const [seminarByRoom, setSeminarByRoom] = useState<Record<string, SeminarStatus>>({});
   const [telemetry, setTelemetry] = useState<QuotaSnapshot | null>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [refreshingQuota, setRefreshingQuota] = useState(false);
@@ -312,6 +316,11 @@ export function App() {
             } else if (type === "approval_audit") {
               const ap = ev.approval as ApprovalRecord;
               setApprovalHistory((prev) => [ap, ...prev.filter((h) => h.id !== ap.id)].slice(0, 100));
+            } else if (type === "seminar_status") {
+              const st = ev as unknown as SeminarStatus;
+              if (st.room_id) {
+                setSeminarByRoom((prev) => ({ ...prev, [st.room_id]: st }));
+              }
             } else if (type === "quota_updated") {
               setTelemetry(ev.snapshot as QuotaSnapshot);
             } else if (type === "hardware_updated") {
@@ -353,6 +362,11 @@ export function App() {
     setMessagesByRoom((prev) => ({ ...prev, [created.id]: [] }));
   };
 
+  const handleRenameRoom = async (roomId: string, title: string) => {
+    const updated = await api.updateRoom(roomId, { title });
+    setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+  };
+
   const handleDeleteRoom = async (roomId: string) => {
     await api.deleteRoom(roomId);
     setMessagesByRoom((prev) => {
@@ -360,10 +374,18 @@ export function App() {
       delete next[roomId];
       return next;
     });
-    const nextRooms = rooms.filter((r) => r.id !== roomId);
-    setRooms(nextRooms);
-    if (activeRoomId === roomId && nextRooms.length > 0) {
-      await handleSelectRoom(nextRooms[0].id);
+    const remaining = rooms.filter((r) => r.id !== roomId);
+    if (remaining.length === 0) {
+      // If user deleted the last remaining room, immediately provision a fresh clean room
+      const fresh = await api.createRoom("新科研工作台");
+      setRooms([fresh]);
+      setActiveRoomId(fresh.id);
+      setMessagesByRoom({ [fresh.id]: [] });
+      return;
+    }
+    setRooms(remaining);
+    if (activeRoomId === roomId) {
+      await handleSelectRoom(remaining[0].id);
     }
   };
 
@@ -517,6 +539,19 @@ export function App() {
             </button>
             <button
               type="button"
+              onClick={() => setViewMode("seminar")}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                viewMode === "seminar" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              组会模式
+              {activeRoomId && seminarByRoom[activeRoomId]?.running && (
+                <span className="ml-0.5 h-2 w-2 animate-pulse rounded-full bg-sky-500" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode("audit")}
               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition-colors ${
                 viewMode === "audit" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600 hover:text-slate-900"
@@ -596,12 +631,31 @@ export function App() {
           pinnedFiles={activeRoom?.pinned_files || []}
           onSelectRoom={handleSelectRoom}
           onCreateRoom={handleCreateRoom}
+          onRenameRoom={handleRenameRoom}
           onDeleteRoom={handleDeleteRoom}
           onNavigateSubpath={(sp) => loadSharedFiles(sp)}
           onRefreshFiles={() => loadSharedFiles(sharedSubpath)}
           onInitRecommendedFolders={async () => {
             await api.initSharedFolders();
             await loadSharedFiles("");
+          }}
+          onCreateFolder={async (name) => {
+            await api.mkdirShared(sharedSubpath, name);
+            await loadSharedFiles(sharedSubpath);
+          }}
+          onUploadFiles={async (files) => {
+            await api.uploadSharedFiles(sharedSubpath, files);
+            await loadSharedFiles(sharedSubpath);
+          }}
+          onImportLocalPaths={async (paths) => {
+            await api.importSharedPaths(sharedSubpath, paths);
+            await loadSharedFiles(sharedSubpath);
+          }}
+          onDeleteSharedFile={async (fp) => {
+            await api.deleteSharedFile(fp);
+            await loadSharedFiles(sharedSubpath);
+            const refreshedRooms = await api.listRooms();
+            setRooms(refreshedRooms);
           }}
           onTogglePin={handleTogglePin}
           onPreviewFile={async (fp) => {
@@ -706,7 +760,32 @@ export function App() {
           )}
 
           {/* Main Content Area */}
-          {viewMode === "audit" ? (
+          {viewMode === "seminar" && activeRoom ? (
+            <SeminarView
+              messages={messages}
+              status={seminarByRoom[activeRoom.id] || null}
+              hasSharedLibrary={sharedExists}
+              onStartSeminar={async (topic, chair, participants, rounds) => {
+                await api.startSeminar(
+                  activeRoom.id,
+                  topic,
+                  chair,
+                  participants,
+                  rounds,
+                  activeRoom.pinned_files
+                );
+              }}
+              onStopSeminar={async () => {
+                await api.stopSeminar(activeRoom.id);
+              }}
+              onExportMinutes={async () => {
+                const res = await api.exportSeminarMinutes(activeRoom.id);
+                await loadSharedFiles(sharedSubpath);
+                return res.exported.name;
+              }}
+              onCrossReview={handleCrossReview}
+            />
+          ) : viewMode === "audit" ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-5">
               <h2 className="mb-3 text-sm font-semibold text-slate-800">权限审批与安全审计记录</h2>
               {approvalHistory.length === 0 ? (
@@ -815,7 +894,7 @@ export function App() {
           )}
 
           {/* Composer */}
-          {viewMode !== "audit" && (
+          {viewMode !== "audit" && viewMode !== "seminar" && (
             <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-3">
               {sendError && (
                 <div className="mb-2 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">

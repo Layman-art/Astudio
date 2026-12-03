@@ -1,7 +1,18 @@
 export type AgentId = "agy" | "claude" | "codex";
 export type PermissionMode = "read_only" | "manual" | "auto_review" | "full_auto";
-export type ViewMode = "split" | "single" | "audit";
+export type ViewMode = "split" | "single" | "seminar" | "audit";
 export type ReviewFocus = "math_derivation" | "code_verification" | "paper_polish" | "general";
+
+export interface SeminarStatus {
+  room_id: string;
+  running: boolean;
+  stage: "idle" | "opening" | "discussion" | "chair_followup" | "closing" | "completed" | "stopped" | "error";
+  round: number;
+  total_rounds: number;
+  chair?: AgentId | null;
+  current_speaker?: AgentId | null;
+  label?: string;
+}
 
 export interface AgentMeta {
   id: AgentId;
@@ -199,6 +210,7 @@ declare global {
   interface Window {
     astudioDesktop?: {
       selectFolder: (defaultPath?: string) => Promise<string | null>;
+      selectFiles: (defaultPath?: string) => Promise<string[]>;
       openPath: (targetPath: string) => Promise<boolean>;
       getEnv: () => Promise<{ backendUrl: string; apiToken: string; platform: string }>;
     };

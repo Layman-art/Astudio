@@ -80,16 +80,43 @@ function findUvBinary(): string | null {
   return resolveExecutable(candidates, isWin ? "uv.exe" : "uv");
 }
 
+function computeBackendStamp(backendDir: string): string {
+  const hash = crypto.createHash("sha256");
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === "__pycache__" || entry.name === ".venv") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith(".py") || entry.name === "pyproject.toml" || entry.name === "uv.lock") {
+        const st = fs.statSync(full);
+        hash.update(`${path.relative(backendDir, full)}:${st.size}:${Math.trunc(st.mtimeMs)}\n`);
+      }
+    }
+  };
+  walk(backendDir);
+  return hash.digest("hex");
+}
+
 function findVenvPython(backendDir: string): string | null {
   const isWin = process.platform === "win32";
   const rel = isWin ? path.join(".venv", "Scripts", "python.exe") : path.join(".venv", "bin", "python");
-  // Check both dev backend/.venv and packaged userData py-venv
-  const candidates = [
-    path.join(backendDir, rel),
-    path.join(app.getPath("userData"), "py-venv", isWin ? "Scripts\\python.exe" : "bin/python"),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+  const devVenv = path.join(backendDir, rel);
+  if (!app.isPackaged && fs.existsSync(devVenv)) {
+    return devVenv;
+  }
+  const userVenvDir = path.join(app.getPath("userData"), "py-venv");
+  const userPy = path.join(userVenvDir, isWin ? "Scripts\\python.exe" : "bin/python");
+  const stampFile = path.join(userVenvDir, ".astudio-stamp");
+  if (fs.existsSync(userPy) && fs.existsSync(stampFile)) {
+    try {
+      if (fs.readFileSync(stampFile, "utf-8").trim() === computeBackendStamp(backendDir)) {
+        return userPy;
+      }
+    } catch {
+      // fall through to uv sync refresh
+    }
   }
   return null;
 }
@@ -123,8 +150,19 @@ function startPythonBackend(): void {
     args = ["-m", "astudio_backend.main"];
   } else if (uvBin) {
     cmd = uvBin;
-    // --no-editable avoids writing .egg-info into read-only .app/Contents/Resources/backend
-    args = ["run", "--frozen", "--no-dev", "--no-editable", "python", "-m", "astudio_backend.main"];
+    // --no-editable avoids writing .egg-info into read-only .app/Contents/Resources/backend;
+    // --reinstall-package ensures upgraded app bundles always refresh astudio-backend in py-venv.
+    args = [
+      "run",
+      "--frozen",
+      "--no-dev",
+      "--no-editable",
+      "--reinstall-package",
+      "astudio-backend",
+      "python",
+      "-m",
+      "astudio_backend.main",
+    ];
   } else {
     cmd = isWin ? "python" : "python3";
     args = ["-m", "astudio_backend.main"];
@@ -294,13 +332,34 @@ ipcMain.handle("astudio:select-folder", async (event, defaultPath?: string) => {
   return res.filePaths[0];
 });
 
+ipcMain.handle("astudio:select-files", async (event, defaultPath?: string) => {
+  if (!isTrustedSender(event)) return [];
+  const res = await dialog.showOpenDialog({
+    defaultPath: defaultPath || undefined,
+    properties: ["openFile", "multiSelections"],
+  });
+  if (res.canceled || res.filePaths.length === 0) {
+    return [];
+  }
+  return res.filePaths;
+});
+
 ipcMain.handle("astudio:open-path", async (event, targetPath: string) => {
   if (!isTrustedSender(event) || !targetPath) return false;
-  // H13: Only open existing non-executable research documents (e.g. PDF, images, tex, md)
+  // H13: Allow opening existing directories (e.g. SeaDrive folder in Finder/Explorer)
+  // or safe non-executable research documents (PDF, images, tex, md, csv).
   const resolved = path.resolve(targetPath);
+  if (!fs.existsSync(resolved)) {
+    return false;
+  }
+  const stat = fs.statSync(resolved);
+  if (stat.isDirectory()) {
+    const err = await shell.openPath(resolved);
+    return err === "";
+  }
   const ext = path.extname(resolved).toLowerCase();
   const safeOpenExts = new Set([".pdf", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt", ".tex", ".bib", ".csv"]);
-  if (!safeOpenExts.has(ext) || !fs.existsSync(resolved)) {
+  if (!safeOpenExts.has(ext)) {
     return false;
   }
   const err = await shell.openPath(resolved);
@@ -334,6 +393,18 @@ app.whenReady().then(async () => {
     killBackendTree();
     app.quit();
     return;
+  }
+
+  // Persist backend stamp once verified so subsequent launches skip uv and start in <0.5s
+  if (app.isPackaged) {
+    try {
+      const userVenvDir = path.join(app.getPath("userData"), "py-venv");
+      if (fs.existsSync(userVenvDir)) {
+        fs.writeFileSync(path.join(userVenvDir, ".astudio-stamp"), computeBackendStamp(resolveBackendDir()), "utf-8");
+      }
+    } catch {
+      // non-fatal
+    }
   }
 
   createWindow();
