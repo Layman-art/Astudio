@@ -151,6 +151,7 @@ class HardwareSnapshot(BaseModel):
     cpu_temp_c: float | None = None
     gpu_percent: float | None = None
     gpu_temp_c: float | None = None
+    gpu_mem_used_gb: float | None = None
     memory_percent: float
     memory_used_gb: float
     memory_total_gb: float

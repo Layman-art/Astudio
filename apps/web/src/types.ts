@@ -177,6 +177,7 @@ export interface HardwareSnapshot {
   cpu_temp_c: number | null;
   gpu_percent: number | null;
   gpu_temp_c: number | null;
+  gpu_mem_used_gb: number | null;
   memory_percent: number;
   memory_used_gb: number;
   memory_total_gb: number;

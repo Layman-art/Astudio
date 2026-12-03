@@ -463,21 +463,22 @@ export function App() {
     }
   };
 
-  // Compute max quota percentage per agent for top capsules and broadcast warning
-  const agentMaxQuota = useMemo(() => {
+  // Compute minimum REMAINING quota percentage per agent for top capsules and broadcast warning
+  const agentMinRemaining = useMemo(() => {
     const map: Record<AgentId, number | null> = { agy: null, claude: null, codex: null };
     if (!telemetry) return map;
     for (const bar of telemetry.bars) {
-      if (bar.used_percent === null) continue;
+      if (bar.remaining_percent === null) continue;
       const cur = map[bar.agent_id];
-      if (cur === null || bar.used_percent > cur) {
-        map[bar.agent_id] = bar.used_percent;
+      if (cur === null || bar.remaining_percent < cur) {
+        map[bar.agent_id] = bar.remaining_percent;
       }
     }
     return map;
   }, [telemetry]);
 
   const warnThreshold = config?.quota_warn_threshold ?? 90;
+  const lowRemainingCutoff = Math.max(0, 100 - warnThreshold);
 
   const toggleTarget = (aid: AgentId) => {
     setSelectedTargets((prev) =>
@@ -576,11 +577,12 @@ export function App() {
           <button
             type="button"
             onClick={() => setQuotaOpen((v) => !v)}
+            title="点击展开剩余额度与硬件监控面板"
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11.5px] font-medium text-slate-700 hover:bg-slate-100"
           >
             <Activity className="h-3.5 w-3.5 text-slate-500" />
             {(["codex", "claude", "agy"] as AgentId[]).map((aid) => {
-              const pct = agentMaxQuota[aid];
+              const rem = agentMinRemaining[aid];
               const meta = AGENT_META[aid];
               return (
                 <span key={aid} className="inline-flex items-center gap-1">
@@ -590,7 +592,7 @@ export function App() {
                   />
                   <span>{meta.short}</span>
                   <span className="font-mono font-semibold text-slate-900">
-                    {pct !== null ? `${Math.round(pct)}%` : "—"}
+                    {rem !== null ? `剩${Math.round(rem)}%` : "—"}
                   </span>
                 </span>
               );
@@ -920,8 +922,8 @@ export function App() {
                   </button>
                   {ALL_AGENTS.map((aid) => {
                     const active = selectedTargets.includes(aid);
-                    const pct = agentMaxQuota[aid];
-                    const highQuota = pct !== null && pct >= warnThreshold;
+                    const rem = agentMinRemaining[aid];
+                    const lowQuota = rem !== null && rem <= lowRemainingCutoff;
                     return (
                       <button
                         key={aid}
@@ -935,13 +937,13 @@ export function App() {
                       >
                         <SquareTerminal className="h-3 w-3" />
                         {AGENT_META[aid].name}
-                        {highQuota && (
+                        {lowQuota && (
                           <span
-                            title={`当前配额已用 ${pct}%，可点击取消跳过`}
+                            title={`当前仅剩 ${rem}% 额度，可点击取消跳过`}
                             className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 text-[10px] text-amber-800"
                           >
                             <AlertTriangle className="h-2.5 w-2.5" />
-                            {Math.round(pct!)}%
+                            剩{Math.round(rem!)}%
                           </span>
                         )}
                       </button>

@@ -74,7 +74,11 @@ function HardwareCards({ hw }: { hw: HardwareSnapshot }) {
           {hw.gpu_percent !== null ? `${Math.round(hw.gpu_percent)}%` : "—"}
         </div>
         <div className="text-[11px] text-slate-400">
-          {hw.gpu_temp_c !== null ? `${hw.gpu_temp_c}°C` : "无独显探针"}
+          {hw.gpu_temp_c !== null
+            ? `${hw.gpu_temp_c}°C`
+            : hw.gpu_mem_used_gb !== null
+            ? `${hw.gpu_mem_used_gb.toFixed(2)} GB`
+            : "实时负载"}
         </div>
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
           <div
@@ -142,8 +146,12 @@ function HardwareCards({ hw }: { hw: HardwareSnapshot }) {
 }
 
 function QuotaRow({ bar }: { bar: QuotaBar }) {
-  const pctUnknown = bar.used_percent === null;
-  const pctVal = bar.used_percent ?? 0;
+  const pctUnknown = bar.remaining_percent === null;
+  const remVal = bar.remaining_percent ?? 0;
+  // Convert elapsed time % to remaining time % so the white marker aligns with Remaining Quota bar:
+  // Colored bar to the RIGHT of white line = plenty of quota; LEFT of white line = burning faster than time.
+  const remTimePct =
+    bar.elapsed_percent !== null ? Math.max(1, Math.min(99, 100 - bar.elapsed_percent)) : null;
 
   const spentPart =
     bar.estimated_spent_usd !== null && bar.estimated_spent_usd > 0
@@ -156,9 +164,11 @@ function QuotaRow({ bar }: { bar: QuotaBar }) {
     <div
       title={[
         bar.label,
-        pctUnknown ? "官方比例暂未同步（待完成一轮对话或刷新）" : `已用 ${bar.used_percent}%（剩余 ${bar.remaining_percent}%）`,
+        pctUnknown
+          ? "官方剩余比例暂未同步（待完成一轮对话或刷新）"
+          : `剩余可用 ${bar.remaining_percent}%（已使用 ${bar.used_percent}%）`,
         bar.reset_countdown ? bar.reset_countdown : null,
-        bar.elapsed_percent !== null ? `白线：当前周期已过去 ${bar.elapsed_percent}%` : null,
+        remTimePct !== null ? `白线：本周期还剩 ${remTimePct.toFixed(1)}% 时间（彩条在白线右侧代表充裕）` : null,
         `来源：${bar.source}`,
       ]
         .filter(Boolean)
@@ -171,28 +181,28 @@ function QuotaRow({ bar }: { bar: QuotaBar }) {
         {bar.label}
       </div>
 
-      {/* Progress track + white pacing tick marker */}
+      {/* Remaining quota bar + white remaining-time pacing marker */}
       <div className="relative h-3 flex-1 overflow-hidden rounded-full bg-slate-300/70">
         {!pctUnknown && (
           <div
             className="h-full rounded-full transition-all duration-500"
             style={{
-              width: `${Math.max(0, Math.min(100, pctVal))}%`,
+              width: `${Math.max(0, Math.min(100, remVal))}%`,
               backgroundColor: bar.color,
               opacity: bar.stale ? 0.55 : 1,
             }}
           />
         )}
-        {bar.elapsed_percent !== null && (
+        {remTimePct !== null && (
           <div
             className="pointer-events-none absolute top-0 bottom-0 w-[2.5px] bg-white shadow-[0_0_2px_rgba(0,0,0,0.45)]"
-            style={{ left: `${Math.max(1, Math.min(99, bar.elapsed_percent))}%` }}
+            style={{ left: `${remTimePct}%` }}
           />
         )}
       </div>
 
-      <div className="w-44 shrink-0 text-right font-mono text-[12.5px] font-semibold text-slate-800">
-        <span>{pctUnknown ? "未知" : `${Math.round(pctVal)}%`}</span>
+      <div className="w-48 shrink-0 text-right font-mono text-[12.5px] font-semibold text-slate-800">
+        <span>{pctUnknown ? "未知" : `剩 ${Math.round(remVal)}%`}</span>
         {spentPart && <span className="text-slate-600">{spentPart}</span>}
       </div>
     </div>
@@ -206,12 +216,12 @@ export const QuotaDashboard: React.FC<QuotaDashboardProps> = ({
   onRefresh,
 }) => {
   return (
-    <div className="w-[680px] max-w-[92vw] rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-2xl backdrop-blur-md">
+    <div className="w-[690px] max-w-[92vw] rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-2xl backdrop-blur-md">
       <div className="mb-3 flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">三端 Agent 配额与资源监控</h3>
+          <h3 className="text-sm font-semibold text-slate-900">三端 Agent 剩余额度与资源监控</h3>
           <p className="text-[11px] text-slate-500">
-            进度条白线表示本周期已过时间比例；悬停查看精确重置倒计时
+            进度条显示剩余可用额度；白线表示本周期剩余时间比例（彩条在白线右侧 = 充裕）
           </p>
         </div>
         <button
