@@ -1,16 +1,7 @@
 import React from "react";
-import {
-  Brain,
-  Cpu,
-  Gauge,
-  HardDrive,
-  MemoryStick,
-  Network,
-  RefreshCw,
-  Sparkles,
-  Terminal,
-} from "lucide-react";
-import type { AgentId, HardwareSnapshot, QuotaBar, QuotaSnapshot } from "../types";
+import { Cpu, Gauge, HardDrive, MemoryStick, Network, RefreshCw } from "lucide-react";
+import { AGENT_META, type AgentHealth, type HardwareSnapshot, type QuotaBar, type QuotaSnapshot } from "../types";
+import { AgentDot, Button, POPOVER_CLASS, cx } from "./ui";
 
 interface QuotaDashboardProps {
   snapshot: QuotaSnapshot | null;
@@ -19,128 +10,85 @@ interface QuotaDashboardProps {
   onRefresh: () => void;
 }
 
-function AgentGlyph({ agentId }: { agentId: AgentId }) {
-  if (agentId === "codex") {
-    return (
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-500 text-white shadow-xs">
-        <Terminal className="h-3.5 w-3.5" />
-      </span>
-    );
-  }
-  if (agentId === "claude") {
-    return (
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-orange-200 bg-orange-100 text-orange-600">
-        <Brain className="h-3.5 w-3.5" />
-      </span>
-    );
-  }
-  return (
-    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-500 text-white shadow-xs">
-      <Sparkles className="h-3.5 w-3.5" />
-    </span>
-  );
-}
+const HardwareTile: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+  detail?: string;
+  percent?: number | null;
+}> = ({ icon, label, value, detail, percent }) => (
+  <div className="rounded-xl bg-surface px-3 py-2.5">
+    <div className="flex items-center gap-1.5 text-micro text-subtle">
+      {icon}
+      <span className="truncate">{label}</span>
+    </div>
+    <div className="mt-1.5 text-[17px] leading-none font-semibold tracking-tight text-ink tabular-nums">{value}</div>
+    <div className="mt-1 h-4 truncate text-micro text-subtle">{detail}</div>
+    {percent !== undefined && (
+      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-strong">
+        <div
+          className="h-full rounded-full bg-muted transition-all duration-300"
+          style={{ width: `${Math.max(0, Math.min(100, percent ?? 0))}%` }}
+        />
+      </div>
+    )}
+  </div>
+);
 
 function HardwareCards({ hw }: { hw: HardwareSnapshot }) {
+  const iconClass = "h-3.5 w-3.5 shrink-0";
   return (
-    <div className="grid grid-cols-5 gap-2.5">
-      {/* CPU */}
-      <div className="rounded-2xl border border-slate-200/70 bg-slate-100/90 p-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-          <Cpu className="h-3.5 w-3.5 text-blue-500" />
-          <span>CPU</span>
-        </div>
-        <div className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-          {Math.round(hw.cpu_percent)}%
-        </div>
-        <div className="text-[11px] text-slate-400">
-          {hw.cpu_temp_c !== null ? `${hw.cpu_temp_c}°C` : "实时负载"}
-        </div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="h-full rounded-full bg-blue-500 transition-all duration-300"
-            style={{ width: `${Math.min(100, hw.cpu_percent)}%` }}
-          />
-        </div>
-      </div>
-
-      {/* GPU */}
-      <div className="rounded-2xl border border-slate-200/70 bg-slate-100/90 p-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-          <Gauge className="h-3.5 w-3.5 text-indigo-500" />
-          <span>GPU</span>
-        </div>
-        <div className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-          {hw.gpu_percent !== null ? `${Math.round(hw.gpu_percent)}%` : "—"}
-        </div>
-        <div className="text-[11px] text-slate-400">
-          {hw.gpu_temp_c !== null
+    <div className="grid grid-cols-5 gap-2">
+      <HardwareTile
+        icon={<Cpu className={iconClass} strokeWidth={1.75} />}
+        label="CPU"
+        value={`${Math.round(hw.cpu_percent)}%`}
+        detail={hw.cpu_temp_c !== null ? `${hw.cpu_temp_c}°C` : "实时负载"}
+        percent={hw.cpu_percent}
+      />
+      <HardwareTile
+        icon={<Gauge className={iconClass} strokeWidth={1.75} />}
+        label="GPU"
+        value={hw.gpu_percent !== null ? `${Math.round(hw.gpu_percent)}%` : "—"}
+        detail={
+          hw.gpu_temp_c !== null
             ? `${hw.gpu_temp_c}°C`
             : hw.gpu_mem_used_gb !== null
             ? `${hw.gpu_mem_used_gb.toFixed(2)} GB`
-            : "实时负载"}
-        </div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="h-full rounded-full bg-indigo-500 transition-all duration-300"
-            style={{ width: `${Math.min(100, hw.gpu_percent ?? 0)}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Memory */}
-      <div className="rounded-2xl border border-slate-200/70 bg-slate-100/90 p-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-          <MemoryStick className="h-3.5 w-3.5 text-fuchsia-500" />
-          <span>内存</span>
-        </div>
-        <div className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-          {Math.round(hw.memory_percent)}%
-        </div>
-        <div className="text-[11px] text-slate-400">{hw.memory_used_gb.toFixed(1)} GB</div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="h-full rounded-full bg-fuchsia-500 transition-all duration-300"
-            style={{ width: `${Math.min(100, hw.memory_percent)}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Disk */}
-      <div className="rounded-2xl border border-slate-200/70 bg-slate-100/90 p-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-          <HardDrive className="h-3.5 w-3.5 text-cyan-500" />
-          <span>磁盘 ({hw.disk_mount})</span>
-        </div>
-        <div className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-          {hw.disk_free_gb.toFixed(1)} <span className="text-xs font-semibold">GB</span>
-        </div>
-        <div className="text-[11px] text-slate-400">可用</div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="h-full rounded-full bg-cyan-500 transition-all duration-300"
-            style={{ width: `${Math.min(100, hw.disk_used_percent)}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Network */}
-      <div className="rounded-2xl border border-slate-200/70 bg-slate-100/90 p-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-          <Network className="h-3.5 w-3.5 text-emerald-500" />
-          <span>网络</span>
-        </div>
-        <div className="mt-1.5 space-y-0.5 text-[12px] font-semibold text-slate-800">
-          <div className="flex items-center gap-1">
-            <span className="text-emerald-600">↓</span>
-            <span>{hw.net_down_kbps.toFixed(1)} KB/s</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="text-blue-600">↑</span>
-            <span>{hw.net_up_kbps.toFixed(1)} KB/s</span>
-          </div>
-        </div>
-      </div>
+            : "实时负载"
+        }
+        percent={hw.gpu_percent}
+      />
+      <HardwareTile
+        icon={<MemoryStick className={iconClass} strokeWidth={1.75} />}
+        label="内存"
+        value={`${Math.round(hw.memory_percent)}%`}
+        detail={`${hw.memory_used_gb.toFixed(1)} / ${hw.memory_total_gb.toFixed(0)} GB`}
+        percent={hw.memory_percent}
+      />
+      <HardwareTile
+        icon={<HardDrive className={iconClass} strokeWidth={1.75} />}
+        label={`磁盘 ${hw.disk_mount}`}
+        value={
+          <>
+            {hw.disk_free_gb.toFixed(1)}
+            <span className="ml-0.5 text-micro font-medium text-subtle">GB</span>
+          </>
+        }
+        detail="可用"
+        percent={hw.disk_used_percent}
+      />
+      <HardwareTile
+        icon={<Network className={iconClass} strokeWidth={1.75} />}
+        label="网络"
+        value={
+          <span className="flex flex-col gap-1.5 text-xs font-medium">
+            <span>↓ {hw.net_down_kbps.toFixed(1)}</span>
+            <span>↑ {hw.net_up_kbps.toFixed(1)}</span>
+          </span>
+        }
+        detail="KB/s"
+      />
     </div>
   );
 }
@@ -148,16 +96,16 @@ function HardwareCards({ hw }: { hw: HardwareSnapshot }) {
 function QuotaRow({ bar }: { bar: QuotaBar }) {
   const pctUnknown = bar.remaining_percent === null;
   const remVal = bar.remaining_percent ?? 0;
-  // Convert elapsed time % to remaining time % so the white marker aligns with Remaining Quota bar:
-  // Colored bar to the RIGHT of white line = plenty of quota; LEFT of white line = burning faster than time.
+  // Convert elapsed time % to remaining time % so the pacing tick shares the bar's axis:
+  // fill reaching past the tick = quota to spare; fill short of it = burning faster than time.
   const remTimePct =
     bar.elapsed_percent !== null ? Math.max(1, Math.min(99, 100 - bar.elapsed_percent)) : null;
 
   const spentPart =
     bar.estimated_spent_usd !== null && bar.estimated_spent_usd > 0
       ? bar.estimated_limit_usd !== null
-        ? ` · $${bar.estimated_spent_usd} / ≈$${bar.estimated_limit_usd}`
-        : ` · $${bar.estimated_spent_usd}`
+        ? `$${bar.estimated_spent_usd} / ≈$${bar.estimated_limit_usd}`
+        : `$${bar.estimated_spent_usd}`
       : "";
 
   return (
@@ -168,45 +116,57 @@ function QuotaRow({ bar }: { bar: QuotaBar }) {
           ? "官方剩余比例暂未同步（待完成一轮对话或刷新）"
           : `剩余可用 ${bar.remaining_percent}%（已使用 ${bar.used_percent}%）`,
         bar.reset_countdown ? bar.reset_countdown : null,
-        remTimePct !== null ? `白线：本周期还剩 ${remTimePct.toFixed(1)}% 时间（彩条在白线右侧代表充裕）` : null,
+        remTimePct !== null
+          ? `刻度线：本周期还剩 ${remTimePct.toFixed(1)}% 时间（色条超过刻度线代表充裕）`
+          : null,
         `来源：${bar.source}`,
       ]
         .filter(Boolean)
         .join("\n")}
-      className="flex items-center gap-3 rounded-2xl border border-slate-200/70 bg-slate-100/85 px-3.5 py-2.5 transition-colors hover:bg-slate-100"
+      className="flex h-9 items-center gap-3 text-ui"
     >
-      <AgentGlyph agentId={bar.agent_id} />
-
-      <div className="w-48 shrink-0 truncate text-[13px] font-medium text-slate-700">
-        {bar.label}
+      <div className="flex w-44 shrink-0 items-center gap-2">
+        <AgentDot agentId={bar.agent_id} />
+        <span className="truncate text-body">{bar.label}</span>
       </div>
 
-      {/* Remaining quota bar + white remaining-time pacing marker */}
-      <div className="relative h-3 flex-1 overflow-hidden rounded-full bg-slate-300/70">
-        {!pctUnknown && (
-          <div
-            className="h-full rounded-full transition-all duration-500"
-            style={{
-              width: `${Math.max(0, Math.min(100, remVal))}%`,
-              backgroundColor: bar.color,
-              opacity: bar.stale ? 0.55 : 1,
-            }}
-          />
-        )}
+      {/* Remaining-quota bar with a pacing tick for the time left in this window */}
+      <div className="relative h-1.5 min-w-0 flex-1">
+        <div className="absolute inset-0 overflow-hidden rounded-full bg-strong">
+          {!pctUnknown && (
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{
+                width: `${Math.max(0, Math.min(100, remVal))}%`,
+                backgroundColor: AGENT_META[bar.agent_id].color,
+                opacity: bar.stale ? 0.45 : 1,
+              }}
+            />
+          )}
+        </div>
         {remTimePct !== null && (
           <div
-            className="pointer-events-none absolute top-0 bottom-0 w-[2.5px] bg-white shadow-[0_0_2px_rgba(0,0,0,0.45)]"
+            className="pointer-events-none absolute -top-[3px] -bottom-[3px] w-[1.5px] rounded-full bg-ink"
             style={{ left: `${remTimePct}%` }}
           />
         )}
       </div>
 
-      <div className="w-48 shrink-0 text-right font-mono text-[12.5px] font-semibold text-slate-800">
-        <span>{pctUnknown ? "未知" : `剩 ${Math.round(remVal)}%`}</span>
-        {spentPart && <span className="text-slate-600">{spentPart}</span>}
+      <div className="flex w-44 shrink-0 items-baseline justify-end gap-2 tabular-nums">
+        {spentPart && <span className="truncate text-xs text-subtle">{spentPart}</span>}
+        <span className="w-12 text-right font-medium text-ink">
+          {pctUnknown ? "未知" : `${Math.round(remVal)}%`}
+        </span>
       </div>
     </div>
   );
+}
+
+function healthSummary(a: AgentHealth): { dot: string; label: string } {
+  if (a.status === "ready") return { dot: "bg-ok-dot", label: a.version || "已就绪" };
+  if (a.status === "error") return { dot: "bg-danger", label: `异常：${a.detail || "探测失败"}` };
+  if (a.status === "auth_needed") return { dot: "bg-warn-dot", label: "需要登录" };
+  return { dot: "bg-warn-dot", label: "未安装" };
 }
 
 export const QuotaDashboard: React.FC<QuotaDashboardProps> = ({
@@ -216,23 +176,18 @@ export const QuotaDashboard: React.FC<QuotaDashboardProps> = ({
   onRefresh,
 }) => {
   return (
-    <div className="w-[690px] max-w-[92vw] rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-2xl backdrop-blur-md">
-      <div className="mb-3 flex items-center justify-between">
+    <div className={cx(POPOVER_CLASS, "w-[660px] max-w-[calc(100vw-2rem)] p-4")}>
+      <div className="mb-3 flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">三端 Agent 剩余额度与资源监控</h3>
-          <p className="text-[11px] text-slate-500">
-            进度条显示剩余可用额度；白线表示本周期剩余时间比例（彩条在白线右侧 = 充裕）
+          <h3 className="text-[15px] leading-snug font-semibold text-ink">额度与资源</h3>
+          <p className="mt-0.5 text-xs text-subtle">
+            色条是剩余可用额度，刻度线是本周期剩余时间；色条超过刻度线说明额度充裕。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          刷新配额
-        </button>
+        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing}>
+          <RefreshCw className={cx("h-3 w-3", refreshing && "animate-spin")} />
+          刷新
+        </Button>
       </div>
 
       {showHardware && snapshot?.hardware && (
@@ -241,42 +196,37 @@ export const QuotaDashboard: React.FC<QuotaDashboardProps> = ({
         </div>
       )}
 
-      <div className="space-y-2">
-        {snapshot && snapshot.bars.length > 0 ? (
-          snapshot.bars.map((bar) => <QuotaRow key={bar.id} bar={bar} />)
-        ) : (
-          <div className="rounded-2xl bg-slate-50 p-4 text-center text-xs text-slate-500">
-            正在采集 Antigravity / Claude Code / Codex 配额信息…
-          </div>
-        )}
-      </div>
+      {snapshot && snapshot.bars.length > 0 ? (
+        <div className="divide-y divide-line border-y border-line">
+          {snapshot.bars.map((bar) => (
+            <QuotaRow key={bar.id} bar={bar} />
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-xl bg-surface p-4 text-center text-xs text-subtle">
+          正在采集 Antigravity / Claude Code / Codex 的配额信息…
+        </div>
+      )}
 
       {snapshot && snapshot.agents.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-micro text-subtle">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {snapshot.agents.map((a) => {
-              const dotClass =
-                a.status === "ready"
-                  ? "bg-emerald-500"
-                  : a.status === "error"
-                  ? "bg-red-500"
-                  : "bg-amber-400";
-              const label =
-                a.status === "ready"
-                  ? a.version || "已就绪"
-                  : a.status === "error"
-                  ? `异常: ${a.detail || "探测失败"}`
-                  : "未安装";
+              const health = healthSummary(a);
               return (
-                <span key={a.agent_id} className="inline-flex items-center gap-1.5" title={a.detail || a.binary_path || ""}>
-                  <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-                  <span className="font-medium uppercase text-slate-700">{a.agent_id}</span>
-                  <span className="max-w-[160px] truncate">{label}</span>
+                <span
+                  key={a.agent_id}
+                  className="inline-flex items-center gap-1.5"
+                  title={a.detail || a.binary_path || ""}
+                >
+                  <span className={cx("h-1.5 w-1.5 rounded-full", health.dot)} />
+                  <span className="font-medium text-muted">{AGENT_META[a.agent_id].short}</span>
+                  <span className="max-w-[160px] truncate">{health.label}</span>
                 </span>
               );
             })}
           </div>
-          <span>更新于 {new Date(snapshot.updated_at).toLocaleTimeString()}</span>
+          <span className="tabular-nums">更新于 {new Date(snapshot.updated_at).toLocaleTimeString()}</span>
         </div>
       )}
     </div>

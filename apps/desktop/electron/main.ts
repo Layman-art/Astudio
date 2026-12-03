@@ -273,7 +273,7 @@ function createWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     title: "Astudio",
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#faf9f5",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

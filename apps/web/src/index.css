@@ -1,67 +1,353 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
 
+/*
+ * Astudio design tokens.
+ *
+ * Warm ivory paper, ink text and no brand hue in the chrome: surfaces are
+ * separated by tone and hairlines instead of shadows, and the only persistent
+ * colour is a small identity dot per agent. Semantic colours (danger / warn /
+ * ok) are reserved for real status.
+ *
+ * The default Tailwind palette is switched off on purpose, so a stray
+ * `slate-*` / `sky-*` class renders nothing instead of leaking colour back in.
+ */
+@theme {
+  --color-*: initial;
+
+  /* Surfaces, lightest to darkest */
+  --color-raised: #fefdfa;
+  --color-canvas: #faf9f5;
+  --color-surface: #f5f4ed;
+  --color-hover: #efede3;
+  --color-strong: #e8e6dc;
+  --color-line: #e8e6dc;
+  --color-line-strong: #dedcd1;
+
+  /* Text */
+  --color-ink: #141413;
+  --color-body: #3d3d3a;
+  --color-muted: #5e5d59;
+  --color-subtle: #87867f;
+  --color-faint: #b0aea5;
+
+  /* Dark surfaces: commands and diffs awaiting approval */
+  --color-charcoal: #30302e;
+  --color-dark: #1f1e1b;
+  --color-on-dark: #f5f4ed;
+
+  /* Status only */
+  --color-danger: #c64545;
+  --color-danger-soft: #f7e7e2;
+  --color-warn: #8a6410;
+  --color-warn-dot: #d4a017;
+  --color-warn-soft: #f6eed6;
+  --color-ok: #3f7d52;
+  --color-ok-dot: #5db872;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI",
+    "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --font-serif: ui-serif, "New York", "Iowan Old Style", "Songti SC", "STSong", Georgia,
+    "Times New Roman", serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 1rem;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+
+  --shadow-seg: 0 0 0 0.5px rgba(20, 20, 19, 0.08), 0 1px 2px rgba(20, 20, 19, 0.08);
+  --shadow-pop: 0 0 0 0.5px rgba(20, 20, 19, 0.1), 0 2px 6px -2px rgba(20, 20, 19, 0.06),
+    0 10px 30px -8px rgba(20, 20, 19, 0.18);
+  --shadow-modal: 0 0 0 0.5px rgba(20, 20, 19, 0.1), 0 24px 64px -12px rgba(20, 20, 19, 0.3);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(20, 20, 19, 0.16) transparent;
+  }
+
+  ::selection {
+    background-color: rgba(20, 20, 19, 0.12);
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(20, 20, 19, 0.4);
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+  }
+
+  button,
+  select,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled {
+    cursor: default;
+  }
+}
+
+/* Window dragging for the frameless macOS title bar */
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ---------- Agent prose (Markdown + LaTeX) ---------- */
+
+.astudio-prose {
+  color: var(--color-body);
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.astudio-prose.is-compact {
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.astudio-prose > :first-child {
+  margin-top: 0;
+}
+
+.astudio-prose > :last-child {
+  margin-bottom: 0;
+}
+
 .astudio-prose p {
-  margin: 0.45rem 0;
+  margin: 0.65em 0;
+}
+
+.astudio-prose strong {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.astudio-prose a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-faint);
+  text-underline-offset: 3px;
+}
+
+.astudio-prose a:hover {
+  text-decoration-color: var(--color-ink);
 }
 
 .astudio-prose h1,
 .astudio-prose h2,
-.astudio-prose h3 {
-  font-weight: 700;
-  margin-top: 0.9rem;
-  margin-bottom: 0.4rem;
-  color: #0f172a;
+.astudio-prose h3,
+.astudio-prose h4 {
+  color: var(--color-ink);
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 1.5em 0 0.5em;
 }
 
-.astudio-prose h1 { font-size: 1.15rem; }
-.astudio-prose h2 { font-size: 1.05rem; }
-.astudio-prose h3 { font-size: 0.95rem; }
+.astudio-prose h1 {
+  font-size: 1.3em;
+  letter-spacing: -0.01em;
+}
+
+.astudio-prose h2 {
+  font-size: 1.15em;
+}
+
+.astudio-prose h3,
+.astudio-prose h4 {
+  font-size: 1em;
+}
 
 .astudio-prose ul,
 .astudio-prose ol {
-  margin: 0.4rem 0;
-  padding-left: 1.35rem;
+  margin: 0.6em 0;
+  padding-left: 1.4em;
 }
 
-.astudio-prose ul { list-style-type: disc; }
-.astudio-prose ol { list-style-type: decimal; }
+.astudio-prose ul {
+  list-style-type: disc;
+}
+
+.astudio-prose ol {
+  list-style-type: decimal;
+}
 
 .astudio-prose li {
-  margin: 0.2rem 0;
+  margin: 0.25em 0;
+}
+
+.astudio-prose li::marker {
+  color: var(--color-subtle);
 }
 
 .astudio-prose blockquote {
-  margin: 0.6rem 0;
-  border-left: 3px solid #cbd5e1;
-  padding-left: 0.85rem;
-  color: #475569;
+  margin: 0.9em 0;
+  border-left: 2px solid var(--color-line-strong);
+  padding-left: 1em;
+  color: var(--color-muted);
+}
+
+.astudio-prose hr {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+/* Tables: rules only, no boxes or fills */
+.astudio-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .astudio-prose th,
 .astudio-prose td {
-  padding: 0.4rem 0.65rem;
-  border-bottom: 1px solid #e2e8f0;
+  padding: 0.5em 0.9em 0.5em 0;
+  border-bottom: 1px solid var(--color-line);
   text-align: left;
+  vertical-align: top;
 }
 
 .astudio-prose th {
-  background-color: #f8fafc;
-  font-weight: 600;
+  border-bottom-color: var(--color-line-strong);
+  color: var(--color-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.astudio-prose tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Display formulas stay unboxed; the hover tint signals click-to-copy */
+.astudio-prose .katex {
+  color: var(--color-ink);
 }
 
 .astudio-prose .katex-display {
-  margin: 0.7rem 0;
-  padding: 0.55rem 0.75rem;
+  margin: 0.9em -0.5rem;
+  padding: 0.6em 0.5rem;
   overflow-x: auto;
   overflow-y: hidden;
-  border-radius: 0.75rem;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  border-radius: 0.5rem;
+  transition: background-color 0.15s ease;
 }
 
 .astudio-prose .katex-display:hover {
-  border-color: #38bdf8;
-  background-color: #f0f9ff;
+  background-color: var(--color-surface);
+}
+
+/* Code: two ink tones plus one warm tint, nothing louder */
+.astudio-prose pre code {
+  font-family: var(--font-mono);
+  color: var(--color-body);
+}
+
+.astudio-prose .hljs-comment,
+.astudio-prose .hljs-quote,
+.astudio-prose .hljs-meta {
+  color: var(--color-subtle);
+  font-style: italic;
+}
+
+.astudio-prose .hljs-keyword,
+.astudio-prose .hljs-selector-tag,
+.astudio-prose .hljs-literal,
+.astudio-prose .hljs-title,
+.astudio-prose .hljs-section,
+.astudio-prose .hljs-name {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.astudio-prose .hljs-string,
+.astudio-prose .hljs-regexp,
+.astudio-prose .hljs-number,
+.astudio-prose .hljs-symbol,
+.astudio-prose .hljs-addition {
+  color: #8a5a44;
+}
+
+.astudio-prose .hljs-built_in,
+.astudio-prose .hljs-type,
+.astudio-prose .hljs-attr,
+.astudio-prose .hljs-attribute,
+.astudio-prose .hljs-variable,
+.astudio-prose .hljs-params {
+  color: var(--color-muted);
+}
+
+.astudio-prose .hljs-deletion {
+  color: var(--color-danger);
+}
+
+/* Long prompts collapse in the side-by-side columns */
+.clamp-prompt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+
+@keyframes astudio-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.live-dot {
+  animation: astudio-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes astudio-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pop-in {
+  animation: astudio-rise 0.14s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .pop-in {
+    animation: none;
+  }
 }

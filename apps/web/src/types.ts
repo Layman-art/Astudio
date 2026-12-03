@@ -1,6 +1,6 @@
 export type AgentId = "agy" | "claude" | "codex";
 export type PermissionMode = "read_only" | "manual" | "auto_review" | "full_auto";
-export type ViewMode = "split" | "single" | "seminar" | "audit";
+export type ViewMode = "chat" | "seminar";
 export type ReviewFocus = "math_derivation" | "code_verification" | "paper_polish" | "general";
 
 export interface SeminarStatus {
@@ -18,63 +18,46 @@ export interface AgentMeta {
   id: AgentId;
   name: string;
   short: string;
+  /** Muted identity colour. Only ever used for the small dot and quota bar, never for fills or borders. */
   color: string;
-  badgeBg: string;
-  badgeText: string;
-  borderColor: string;
 }
 
+export const ALL_AGENTS: AgentId[] = ["agy", "claude", "codex"];
+
 export const AGENT_META: Record<AgentId, AgentMeta> = {
-  agy: {
-    id: "agy",
-    name: "Antigravity",
-    short: "AGY",
-    color: "#0ea5e9",
-    badgeBg: "bg-sky-50",
-    badgeText: "text-sky-700",
-    borderColor: "border-sky-200",
-  },
-  claude: {
-    id: "claude",
-    name: "Claude Code",
-    short: "Claude",
-    color: "#f97316",
-    badgeBg: "bg-orange-50",
-    badgeText: "text-orange-700",
-    borderColor: "border-orange-200",
-  },
-  codex: {
-    id: "codex",
-    name: "Codex",
-    short: "Codex",
-    color: "#22c55e",
-    badgeBg: "bg-emerald-50",
-    badgeText: "text-emerald-700",
-    borderColor: "border-emerald-200",
-  },
+  agy: { id: "agy", name: "Antigravity", short: "AGY", color: "#6b8fb3" },
+  claude: { id: "claude", name: "Claude Code", short: "Claude", color: "#cc785c" },
+  codex: { id: "codex", name: "Codex", short: "Codex", color: "#6a9f7c" },
 };
 
-export const PERMISSION_LABELS: Record<PermissionMode, { label: string; desc: string; pill: string }> = {
+export const PERMISSION_MODES: PermissionMode[] = ["read_only", "manual", "auto_review", "full_auto"];
+
+export const PERMISSION_LABELS: Record<PermissionMode, { label: string; desc: string }> = {
   read_only: {
     label: "只读",
     desc: "仅允许读文件与搜索，禁止写入与命令",
-    pill: "bg-slate-100 text-slate-700 border-slate-300",
   },
   manual: {
     label: "手动审批",
     desc: "所有写文件与命令均需弹窗确认",
-    pill: "bg-amber-50 text-amber-800 border-amber-300",
   },
   auto_review: {
     label: "自动审核",
     desc: "严格只读白名单自动放行，灰区与高危直转人工弹窗",
-    pill: "bg-blue-50 text-blue-700 border-blue-300",
   },
   full_auto: {
     label: "完全权限",
     desc: "本地房间目录自动执行，保留 SeaDrive 防误改护栏",
-    pill: "bg-emerald-50 text-emerald-800 border-emerald-300",
   },
+};
+
+export const APPROVAL_STATUS_LABELS: Record<ApprovalRecord["status"], string> = {
+  pending: "待审批",
+  approved: "已允许",
+  approved_session: "本会话放行",
+  denied: "已拒绝",
+  auto_allowed: "自动放行",
+  auto_denied: "自动拦截",
 };
 
 export interface AstudioConfig {

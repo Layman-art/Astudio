@@ -1,24 +1,16 @@
 import React, { useState } from "react";
-import {
-  Check,
-  Crown,
-  Download,
-  Loader2,
-  Play,
-  Sparkles,
-  Square,
-  Users,
-} from "lucide-react";
+import { Check, Crown, Download, Square } from "lucide-react";
 import {
   AGENT_META,
+  ALL_AGENTS,
   type AgentId,
   type MessageRecord,
   type ReviewFocus,
   type SeminarStatus,
 } from "../types";
+import { AutoTextarea, ComposerShell } from "./Composer";
 import { MessageCard } from "./MessageCard";
-
-const ALL_AGENTS: AgentId[] = ["agy", "claude", "codex"];
+import { AgentDot, Banner, Button, LiveDot, Select, cx, useStickToBottom } from "./ui";
 
 const SEMINAR_TEMPLATES = [
   {
@@ -39,9 +31,12 @@ const SEMINAR_TEMPLATES = [
 ];
 
 interface SeminarViewProps {
+  roomId: string;
   messages: MessageRecord[];
   status: SeminarStatus | null;
   hasSharedLibrary: boolean;
+  pinnedFiles: string[];
+  onUnpin: (filePath: string) => void;
   onStartSeminar: (
     topic: string,
     chair: AgentId,
@@ -54,9 +49,12 @@ interface SeminarViewProps {
 }
 
 export const SeminarView: React.FC<SeminarViewProps> = ({
+  roomId,
   messages,
   status,
   hasSharedLibrary,
+  pinnedFiles,
+  onUnpin,
   onStartSeminar,
   onStopSeminar,
   onExportMinutes,
@@ -69,6 +67,7 @@ export const SeminarView: React.FC<SeminarViewProps> = ({
   const [starting, setStarting] = useState(false);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const { ref: timelineRef, onScroll } = useStickToBottom<HTMLDivElement>(messages, roomId);
 
   const isRunning = Boolean(status?.running);
 
@@ -101,6 +100,15 @@ export const SeminarView: React.FC<SeminarViewProps> = ({
     }
   };
 
+  const handleStop = async () => {
+    setErrMsg(null);
+    try {
+      await onStopSeminar();
+    } catch (err) {
+      setErrMsg(`停止组会失败：${err}`);
+    }
+  };
+
   const handleExport = async () => {
     setErrMsg(null);
     try {
@@ -115,74 +123,136 @@ export const SeminarView: React.FC<SeminarViewProps> = ({
   };
 
   const activeChair = status?.chair || chair;
+  const hasStatus = Boolean(status && status.stage !== "idle");
+  const statusTone =
+    status?.stage === "error" ? "text-danger" : status?.stage === "completed" ? "text-ok" : "text-ink";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50/50">
-      {/* Seminar Control Header */}
-      <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-3.5">
-        <div className="mx-auto max-w-4xl space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-200">
-                <Users className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">多 Agent 科研组会模式</h2>
-                <p className="text-[11px] text-slate-500">
-                  指定一位主 Agent 主持开场、引导三方互看发言与交叉辩论，并在会后输出结构化组会纪要
-                </p>
-              </div>
-            </div>
-
-            {hasSharedLibrary && messages.length > 0 && !isRunning && (
-              <button
-                type="button"
-                onClick={handleExport}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-              >
-                {exportMsg ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    {exportMsg}
-                  </>
-                ) : (
-                  <>
-                    <Download className="h-3.5 w-3.5 text-sky-600" />
-                    导出纪要到共享库
-                  </>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Context row: live progress on the left, minutes export on the right */}
+      <div className="shrink-0 border-b border-line px-6">
+        <div className="mx-auto flex h-10 w-full max-w-3xl items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-2 text-ui">
+            {hasStatus && status ? (
+              <>
+                {isRunning && <LiveDot />}
+                {status.stage === "completed" && <Check className="h-3.5 w-3.5 shrink-0 text-ok" />}
+                <span className={cx("truncate font-medium", statusTone)}>{status.label || "组会状态更新"}</span>
+                {status.total_rounds > 0 && (
+                  <span className="shrink-0 text-xs text-subtle tabular-nums">
+                    第 {status.round} / {status.total_rounds} 轮
+                  </span>
                 )}
-              </button>
+              </>
+            ) : (
+              <span className="truncate text-subtle">主持 Agent 开场，各方互看发言、多轮互辩，会后输出结构化纪要</span>
             )}
           </div>
 
-          {/* Chair, Participants, Rounds */}
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 font-medium text-slate-600">
-                <Crown className="h-3.5 w-3.5 text-amber-500" />
-                主 Agent（主持）：
-              </span>
-              <div className="flex rounded-xl bg-slate-100 p-0.5">
-                {ALL_AGENTS.map((aid) => (
-                  <button
-                    key={aid}
-                    type="button"
-                    disabled={isRunning}
-                    onClick={() => handleChairSelect(aid)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      chair === aid
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {AGENT_META[aid].name}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {hasSharedLibrary && messages.length > 0 && !isRunning && (
+            <Button variant="ghost" size="sm" onClick={handleExport} className="max-w-[60%]">
+              {exportMsg ? (
+                <>
+                  <Check className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{exportMsg}</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3 w-3" />
+                  导出纪要到共享库
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+      </div>
 
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-600">参会：</span>
+      {/* Timeline */}
+      <div ref={timelineRef} onScroll={onScroll} data-scroller className="min-h-0 flex-1 overflow-y-auto px-6">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+          {messages.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center pb-8 text-center">
+              <h2 className="font-serif text-[28px] leading-tight tracking-tight text-ink">开一场组会</h2>
+              <p className="mt-3 max-w-lg text-sm leading-relaxed text-subtle">
+                在下方写下议题。主持人（默认 Antigravity）会先拆解议题，再依次邀请其他 Agent
+                基于前面全部发言展开多轮互辩，最后汇总成规范的 LaTeX 组会纪要。
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-7 pt-6 pb-8">
+              {messages.map((msg) => {
+                const isChairSpeech = msg.role === "assistant" && msg.agent_id === activeChair;
+                return (
+                  <MessageCard
+                    key={msg.id}
+                    message={msg}
+                    tag={isChairSpeech ? "主持" : undefined}
+                    onCrossReview={onCrossReview}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Setup dock: topic, chair, participants, rounds */}
+      <ComposerShell
+        pinnedFiles={pinnedFiles}
+        onUnpin={onUnpin}
+        error={errMsg}
+        onDismissError={() => setErrMsg(null)}
+        above={
+          !isRunning && !topic ? (
+            <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+              {SEMINAR_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  onClick={() => setTopic(tpl.prompt)}
+                  title={tpl.prompt}
+                  className="h-7 rounded-full border border-line-strong px-3 text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
+        <AutoTextarea
+          disabled={isRunning}
+          value={topic}
+          onChange={(e) => setTopic(e.target.value)}
+          onEnter={handleStart}
+          aria-label="组会议题"
+          placeholder={
+            isRunning
+              ? "组会进行中…"
+              : `写下本次组会的议题，由 ${AGENT_META[chair].name} 主持。Enter 开始，Shift+Enter 换行`
+          }
+        />
+
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 px-2.5 pt-1 pb-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 pl-1.5 text-xs text-subtle">
+            <label className="inline-flex items-center gap-0.5">
+              主持
+              <Select
+                quiet
+                disabled={isRunning}
+                value={chair}
+                onChange={(e) => handleChairSelect(e.target.value as AgentId)}
+              >
+                {ALL_AGENTS.map((aid) => (
+                  <option key={aid} value={aid}>
+                    {AGENT_META[aid].name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+
+            <div role="group" aria-label="参会 Agent" className="inline-flex items-center gap-1">
+              <span className="mr-0.5">参会</span>
               {ALL_AGENTS.map((aid) => {
                 const included = participants.includes(aid);
                 const isHost = aid === chair;
@@ -190,148 +260,57 @@ export const SeminarView: React.FC<SeminarViewProps> = ({
                   <button
                     key={aid}
                     type="button"
+                    aria-pressed={included}
                     disabled={isRunning || isHost}
                     onClick={() => toggleParticipant(aid)}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
-                      included
-                        ? `${AGENT_META[aid].badgeBg} ${AGENT_META[aid].badgeText} ${AGENT_META[aid].borderColor}`
-                        : "border-slate-200 bg-white text-slate-400"
-                    }`}
+                    title={isHost ? `${AGENT_META[aid].name} 是主持人，必须参会` : AGENT_META[aid].name}
+                    className={cx(
+                      "inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors",
+                      included ? "bg-strong/80 text-ink" : "text-subtle hover:bg-ink/[0.06] hover:text-ink"
+                    )}
                   >
-                    {isHost && <Crown className="h-2.5 w-2.5 text-amber-500" />}
+                    {isHost ? (
+                      <Crown className="h-3 w-3 text-muted" strokeWidth={2} />
+                    ) : (
+                      <AgentDot agentId={aid} hollow={!included} />
+                    )}
                     {AGENT_META[aid].short}
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-600">讨论轮数：</span>
-              <select
+            <label className="inline-flex items-center gap-0.5">
+              轮数
+              <Select
+                quiet
                 disabled={isRunning}
                 value={rounds}
                 onChange={(e) => setRounds(Number(e.target.value))}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800"
               >
-                <option value={1}>1 轮（快速研讨）</option>
-                <option value={2}>2 轮（推荐 · 互辩追问）</option>
-                <option value={3}>3 轮（深度攻坚）</option>
-              </select>
-            </div>
+                <option value={1}>1 轮 · 快速研讨</option>
+                <option value={2}>2 轮 · 互辩追问（推荐）</option>
+                <option value={3}>3 轮 · 深度攻坚</option>
+              </Select>
+            </label>
           </div>
 
-          {/* Live Seminar Progress Banner */}
-          {status && status.stage !== "idle" && (
-            <div
-              className={`flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs ${
-                isRunning
-                  ? "border-sky-200 bg-sky-50 text-sky-900"
-                  : status.stage === "completed"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-amber-200 bg-amber-50 text-amber-800"
-              }`}
-            >
-              <div className="flex items-center gap-2 font-medium">
-                {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />}
-                <span>{status.label || "组会状态更新"}</span>
-              </div>
-              {status.total_rounds > 0 && (
-                <span className="font-mono text-[11px] opacity-80">
-                  Round {status.round}/{status.total_rounds}
-                </span>
-              )}
-            </div>
-          )}
-
-          {errMsg && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">
-              {errMsg}
-            </div>
-          )}
-
-          {/* Quick templates + Topic input */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-              <Sparkles className="h-3 w-3" />
-              科研议题模板：
-            </span>
-            {SEMINAR_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.label}
-                type="button"
-                disabled={isRunning}
-                onClick={() => setTopic(tpl.prompt)}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
-              >
-                {tpl.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-end gap-2">
-            <textarea
-              rows={2}
-              disabled={isRunning}
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  handleStart();
-                }
-              }}
-              placeholder={`输入本次组会议题（如：讨论神经微分方程在暂态稳定评估中的梯度消失问题与改进方案），将由 ${AGENT_META[chair].name} 主持三方交流…`}
-              className="max-h-36 min-h-[48px] flex-1 resize-y rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-[13px] text-slate-900 focus:border-sky-400 focus:bg-white focus:outline-none disabled:opacity-60"
-            />
-            {isRunning ? (
-              <button
-                type="button"
-                onClick={onStopSeminar}
-                className="inline-flex h-11 items-center gap-1.5 rounded-2xl bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-                停止组会
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleStart}
-                disabled={starting || !topic.trim() || participants.length < 2}
-                className="inline-flex h-11 items-center gap-1.5 rounded-2xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                开始主持组会
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Seminar Timeline */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="mx-auto max-w-4xl space-y-3.5">
-          {messages.length === 0 ? (
-            <div className="mt-10 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
-              <p className="font-medium text-slate-700">在上方输入议题并点击「开始主持组会」</p>
-              <p className="mt-1.5 text-slate-500">
-                主持人（默认 Antigravity）会先拆解议题，然后依次邀请 Claude Code 与 Codex 基于前面全部发言展开多轮互辩，最后汇总输出规范的 LaTeX 科研组会纪要。
-              </p>
-            </div>
+          {isRunning ? (
+            <Button variant="secondary" onClick={handleStop}>
+              <Square className="h-3 w-3 fill-current" />
+              停止组会
+            </Button>
           ) : (
-            messages.map((msg) => {
-              const isChairSpeech = msg.role === "assistant" && msg.agent_id === activeChair;
-              return (
-                <div
-                  key={msg.id}
-                  className={isChairSpeech ? "rounded-2xl ring-2 ring-amber-300/70" : ""}
-                >
-                  <MessageCard message={msg} onCrossReview={onCrossReview} />
-                </div>
-              );
-            })
+            <Button
+              variant="primary"
+              onClick={handleStart}
+              disabled={starting || !topic.trim() || participants.length < 2}
+            >
+              开始组会
+            </Button>
           )}
         </div>
-      </div>
+      </ComposerShell>
     </div>
   );
 };
